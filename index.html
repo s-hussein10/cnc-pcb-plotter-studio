@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="author" content="Eng. Seif Hussein Abd-Elmoaty Alshabory">
+<meta name="copyright" content="Copyright (c) 2026 Eng. Seif Hussein Abd-Elmoaty Alshabory. All Rights Reserved.">
+<title>CNC Plotter Studio — Eng. Seif Alshabory</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!-- ============================ TOP BAR ============================ -->
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/><circle cx="11" cy="11" r="2"/></svg>
+    </div>
+    <div>
+      <div class="brand-title">CNC Plotter Studio</div>
+      <div class="brand-sub" id="brandSub">Arduino Uno · GRBL 1.1h · 115200 baud</div>
+    </div>
+  </div>
+
+  <div class="status-group">
+    <div class="conn-pill" id="connPill"><span class="dot"></span><span id="connText">Disconnected</span></div>
+    <span class="state-badge" id="stateBadge">—</span>
+  </div>
+
+  <div class="dro">
+    <div class="dro-item dx"><span>X</span><b id="droX">0.000</b></div>
+    <div class="dro-item dy"><span>Y</span><b id="droY">0.000</b></div>
+    <div class="dro-item dz"><span>Z</span><b id="droZ">0.000</b></div>
+  </div>
+
+  <div class="top-actions">
+    <button class="btn ghost" id="btnLang">🌐 <span id="langLabel">عربي</span></button>
+    <select id="baudSel" class="sel-sm" title="Baud rate">
+      <option value="115200" selected>115200</option>
+      <option value="250000">250000</option>
+      <option value="57600">57600</option>
+      <option value="38400">38400</option>
+      <option value="9600">9600</option>
+    </select>
+    <button class="btn primary" id="btnConnect" data-i18n="connect">Connect</button>
+    <button class="btn warn" id="btnUnlock" data-i18n="unlock">Unlock ($X)</button>
+    <button class="btn ghost" id="btnReturnZero" data-i18n="returnZero">Return Zero</button>
+    <button class="btn danger" id="btnEstop" data-i18n="estop">E-STOP</button>
+  </div>
+</header>
+
+<div class="banner hidden" id="serialBanner" data-i18n="noSerial">Your browser does not support Web Serial. Please use Google Chrome or Microsoft Edge (desktop).</div>
+
+<main class="layout">
+  <!-- ============================ LEFT COLUMN ============================ -->
+  <aside class="col-left">
+
+    <!-- Manual Jog -->
+    <section class="card">
+      <div class="card-head">
+        <h2><span class="pip"></span><span data-i18n="jogTitle">Manual Jog Control</span></h2>
+        <span class="mono muted" id="jogFeedLabel">F2500</span>
+      </div>
+
+      <div class="tabs" id="jogModeTabs">
+        <button class="tab active" data-mode="cont" data-i18n="jogCont">Continuous (Hold)</button>
+        <button class="tab" data-mode="step" data-i18n="jogStep">Fixed Step (mm)</button>
+      </div>
+
+      <div class="chips hidden" id="stepSizes">
+        <button class="chip" data-step="0.1">0.1</button>
+        <button class="chip" data-step="0.5">0.5</button>
+        <button class="chip active" data-step="1">1</button>
+        <button class="chip" data-step="5">5</button>
+        <button class="chip" data-step="10">10</button>
+        <button class="chip" data-step="50">50</button>
+      </div>
+
+      <div class="jog-wrap">
+        <div class="jog-pad">
+          <div></div>
+          <button class="jog-btn" data-axis="Y" data-dir="1"><span class="arr">▲</span><b>Y+</b><small data-i18n="bed">Bed</small></button>
+          <div></div>
+          <button class="jog-btn" data-axis="X" data-dir="-1"><span class="arr">◀</span><b>X−</b><small data-i18n="gantry">Gantry</small></button>
+          <div class="jog-center" id="jogCenter" data-i18n="ready">Ready</div>
+          <button class="jog-btn" data-axis="X" data-dir="1"><span class="arr">▶</span><b>X+</b><small data-i18n="gantry">Gantry</small></button>
+          <div></div>
+          <button class="jog-btn" data-axis="Y" data-dir="-1"><b>Y−</b><small data-i18n="bed">Bed</small><span class="arr">▼</span></button>
+          <div></div>
+        </div>
+        <div class="jog-z">
+          <button class="jog-btn" data-axis="Z" data-dir="1"><span class="arr">▲</span><b>Z+</b><small data-i18n="penUp">Pen Up</small></button>
+          <button class="jog-btn" data-axis="Z" data-dir="-1"><b>Z−</b><small data-i18n="penDown">Pen Down</small><span class="arr">▼</span></button>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <label class="field"><span data-i18n="xySpeed">X/Y Speed (mm/min)</span><input type="number" id="jogXYFeed" value="2500" min="10" step="50"></label>
+        <label class="field"><span data-i18n="zSpeed">Z Speed (mm/min)</span><input type="number" id="jogZFeed" value="400" min="10" step="10"></label>
+      </div>
+      <div class="grid2">
+        <button class="btn" id="btnZeroAll" data-i18n="zeroAll">Zero All (X0 Y0 Z0)</button>
+        <button class="btn" id="btnZeroXY" data-i18n="zeroXY">Zero X Y Only</button>
+        <button class="btn" id="btnZeroZ" data-i18n="zeroZ">Zero Z Only</button>
+        <button class="btn" id="btnHome" data-i18n="home">Home ($H)</button>
+      </div>
+      <p class="hint" data-i18n="jogHint">Keyboard: ← → ↑ ↓ = X/Y, PgUp / PgDn = Z</p>
+    </section>
+
+    <!-- Calibration -->
+    <section class="card">
+      <div class="card-head">
+        <h2><span class="pip"></span><span data-i18n="calibTitle">Calibration &amp; Setup</span></h2>
+        <span class="mono muted"><span data-i18n="liveZ">Live Z</span>: <b id="liveZ">0.000</b></span>
+      </div>
+
+      <div class="tabs" id="calibTabs">
+        <button class="tab active" data-tab="tabPen" data-i18n="tabPen">Pen Height (Z)</button>
+        <button class="tab" data-tab="tabAxes" data-i18n="tabAxes">Axis Steps/mm</button>
+        <button class="tab" data-tab="tabMachine" data-i18n="tabMachine">Machine</button>
+      </div>
+
+      <!-- Pen tab -->
+      <div class="tab-body" id="tabPen">
+        <label class="field"><span data-i18n="penMode">Pen Lift Method</span>
+          <select id="penMode">
+            <option value="z" data-i18n="penModeZ">Z Axis Stepper (G0 Z)</option>
+            <option value="servo" data-i18n="penModeServo">Servo (M3 S / GRBL-Servo)</option>
+          </select>
+        </label>
+
+        <div class="grid2" id="zPenBox">
+          <div class="subcard">
+            <div class="subhead"><span data-i18n="penUp">Pen Up</span><button class="btn xs" id="capUp" data-i18n="capture">Capture</button></div>
+            <input type="number" id="penUp" value="2" step="0.1">
+            <div class="grid2 tight"><button class="btn xs" id="saveUp" data-i18n="save">Save</button><button class="btn xs" id="testUp" data-i18n="test">Test</button></div>
+          </div>
+          <div class="subcard">
+            <div class="subhead"><span data-i18n="penDown">Pen Down</span><button class="btn xs" id="capDown" data-i18n="capture">Capture</button></div>
+            <input type="number" id="penDown" value="0" step="0.1">
+            <div class="grid2 tight"><button class="btn xs" id="saveDown" data-i18n="save">Save</button><button class="btn xs" id="testDown" data-i18n="test">Test</button></div>
+          </div>
+        </div>
+
+        <div class="grid3 hidden" id="servoPenBox">
+          <label class="field"><span data-i18n="servoUp">Up (S)</span><input type="number" id="servoUp" value="0"></label>
+          <label class="field"><span data-i18n="servoDown">Down (S)</span><input type="number" id="servoDown" value="90"></label>
+          <label class="field"><span data-i18n="servoDelay">Delay (ms)</span><input type="number" id="servoDelay" value="250"></label>
+          <button class="btn xs" id="testServoUp" data-i18n="testUp">Test Up</button>
+          <button class="btn xs" id="testServoDown" data-i18n="testDown">Test Down</button>
+          <button class="btn xs" id="saveServo" data-i18n="save">Save</button>
+        </div>
+
+        <div class="note ok" id="penNote"></div>
+        <p class="hint" data-i18n="penHint">Jog Z down until the pen just touches the board → Capture "Pen Down". Raise 1–2 mm → Capture "Pen Up". Then Save.</p>
+      </div>
+
+      <!-- Axes tab -->
+      <div class="tab-body hidden" id="tabAxes">
+        <table class="axes-table">
+          <thead><tr><th></th><th data-i18n="stepsmm">Steps/mm</th><th data-i18n="maxRate">Max rate</th><th data-i18n="accel">Accel</th><th data-i18n="invert">Invert</th></tr></thead>
+          <tbody>
+            <tr><td class="ax x">X</td><td><input type="number" id="set100" step="0.001"></td><td><input type="number" id="set110"></td><td><input type="number" id="set120"></td><td><input type="checkbox" id="invX"></td></tr>
+            <tr><td class="ax y">Y</td><td><input type="number" id="set101" step="0.001"></td><td><input type="number" id="set111"></td><td><input type="number" id="set121"></td><td><input type="checkbox" id="invY"></td></tr>
+            <tr><td class="ax z">Z</td><td><input type="number" id="set102" step="0.001"></td><td><input type="number" id="set112"></td><td><input type="number" id="set122"></td><td><input type="checkbox" id="invZ"></td></tr>
+          </tbody>
+        </table>
+        <div class="grid2">
+          <button class="btn" id="btnReadSettings" data-i18n="readSettings">Read from GRBL ($$)</button>
+          <button class="btn primary" id="btnWriteSettings" data-i18n="writeSettings">Write to GRBL</button>
+        </div>
+
+        <div class="subcard">
+          <div class="subhead"><span data-i18n="calcTitle">Steps/mm Calibration Wizard</span></div>
+          <div class="grid3">
+            <label class="field"><span data-i18n="axis">Axis</span>
+              <select id="calAxis"><option value="0">X</option><option value="1">Y</option><option value="2">Z</option></select></label>
+            <label class="field"><span data-i18n="commanded">Commanded (mm)</span><input type="number" id="calCmd" value="50"></label>
+            <label class="field"><span data-i18n="measured">Measured (mm)</span><input type="number" id="calMeas" value="50" step="0.01"></label>
+          </div>
+          <div class="grid2">
+            <button class="btn xs" id="calMove" data-i18n="calMove">1) Move commanded distance</button>
+            <button class="btn xs primary" id="calApply" data-i18n="calApply">2) Apply new steps/mm</button>
+          </div>
+          <div class="note" id="calResult">—</div>
+          <p class="hint" data-i18n="calHint">Formula: steps/mm = (motor steps × microsteps) ÷ screw lead. e.g. 200 × 16 ÷ 8 mm = 400</p>
+        </div>
+      </div>
+
+      <!-- Machine tab -->
+      <div class="tab-body hidden" id="tabMachine">
+        <div class="grid2">
+          <label class="field"><span data-i18n="bedW">Bed Width X (mm)</span><input type="number" id="bedW" value="300"></label>
+          <label class="field"><span data-i18n="bedH">Bed Height Y (mm)</span><input type="number" id="bedH" value="180"></label>
+          <label class="field"><span data-i18n="travelFeed">Travel Speed (mm/min)</span><input type="number" id="travelFeed" value="2000"></label>
+          <label class="field"><span data-i18n="plungeFeed">Pen Z Speed (mm/min)</span><input type="number" id="plungeFeed" value="400"></label>
+          <label class="field"><span data-i18n="penWidth">Pen Tip Width (mm)</span><input type="number" id="penWidth" value="0.5" step="0.05"></label>
+          <label class="field"><span data-i18n="spindleS">Spindle Speed (S)</span><input type="number" id="spindleS" value="1000"></label>
+        </div>
+        <label class="check"><input type="checkbox" id="spindleOn"> <span data-i18n="spindleOn">Turn spindle ON during job (M3) — for engraving instead of pen</span></label>
+        <label class="check"><input type="checkbox" id="returnHome" checked> <span data-i18n="returnHomeOpt">Return to X0 Y0 when job finishes</span></label>
+      </div>
+    </section>
+
+    <!-- Console -->
+    <section class="card">
+      <div class="card-head">
+        <h2><span class="pip"></span><span data-i18n="console">Console</span></h2>
+        <div class="row-inline">
+          <label class="check sm"><input type="checkbox" id="showStatus"> <span data-i18n="showStatus">Status</span></label>
+          <button class="btn xs ghost" id="btnClearLog" data-i18n="clear">Clear</button>
+        </div>
+      </div>
+      <div class="console" id="consoleLog"></div>
+      <div class="console-input">
+        <input type="text" id="consoleInput" data-i18n-ph="consolePh" placeholder="G-code or $ command…" autocomplete="off" spellcheck="false">
+        <button class="btn primary" id="btnSend" data-i18n="send">Send</button>
+      </div>
+      <div class="chips quick">
+        <button class="chip" data-cmd="$$">$$</button>
+        <button class="chip" data-cmd="$#">$#</button>
+        <button class="chip" data-cmd="$G">$G</button>
+        <button class="chip" data-cmd="$I">$I</button>
+        <button class="chip" data-cmd="$X">$X</button>
+        <button class="chip" data-cmd="$H">$H</button>
+        <button class="chip" data-cmd="?">?</button>
+      </div>
+    </section>
+  </aside>
+
+  <!-- ============================ RIGHT COLUMN ============================ -->
+  <section class="col-right">
+    <section class="card workspace">
+      <div class="card-head">
+        <h2><span class="pip"></span><span data-i18n="wsTitle">Drawing Workspace &amp; Live Preview</span></h2>
+        <div class="row-inline">
+          <button class="btn xs" id="btnDlSvg" data-i18n="dlSvg">Download SVG</button>
+          <button class="btn xs" id="btnDlGcode" data-i18n="dlGcode">Download G-Code</button>
+        </div>
+      </div>
+
+      <label class="dropzone" id="dropZone">
+        <div class="dz-icon">⤒</div>
+        <div class="dz-text">
+          <b data-i18n="dropMain">Drop a drawing file here or click to browse</b>
+          <small data-i18n="dropSub">Supports .svg, .gcode / .nc, and images (.png / .jpg / .webp)</small>
+        </div>
+        <span class="btn xs" data-i18n="browse">Browse File</span>
+        <input type="file" id="fileInput" accept=".svg,.gcode,.nc,.ngc,.tap,.gc,.cnc,.txt,image/*" hidden>
+      </label>
+
+      <div class="trace-row" id="traceRow">
+        <div class="thumb" id="thumb"><span>—</span></div>
+        <label class="field"><span data-i18n="traceMode">Trace Mode</span>
+          <select id="traceMode">
+            <option value="vector" data-i18n="modeVector">SVG Vector Paths (exact)</option>
+            <option value="contour" selected data-i18n="modeContour">Shape Contours (Logo / Line Art)</option>
+            <option value="centerline" data-i18n="modeCenter">Centerline (Thin Lines / Sketch)</option>
+            <option value="hatch" data-i18n="modeHatch">Fill Hatch Only</option>
+          </select>
+        </label>
+        <label class="field grow"><span><span data-i18n="threshold">Threshold / Contrast</span>: <b id="thrVal">128</b></span>
+          <input type="range" id="threshold" min="1" max="254" value="128"></label>
+        <label class="field grow"><span><span data-i18n="smoothing">Smoothing</span>: <b id="smoothVal">1.0</b></span>
+          <input type="range" id="smoothing" min="0" max="5" step="0.1" value="1"></label>
+        <div class="checks">
+          <label class="check"><input type="checkbox" id="hatchOn"> <span data-i18n="hatchOn">Dark Hatching (fill)</span></label>
+          <label class="check"><input type="checkbox" id="invertOn"> <span data-i18n="invertOn">Invert Colors</span></label>
+        </div>
+      </div>
+
+      <div class="param-row">
+        <label class="field"><span data-i18n="targetWidth">Target Width (mm → Scale)</span><input type="number" id="targetWidth" value="50" min="1" step="0.5"></label>
+        <label class="field"><span data-i18n="drawFeed">Draw Speed (mm/min)</span><input type="number" id="drawFeed" value="1200" min="10" step="50"></label>
+        <label class="field"><span data-i18n="hatchSpacing">Hatch Spacing (mm)</span><input type="number" id="hatchSpacing" value="0.4" min="0.05" step="0.05"></label>
+        <label class="field"><span data-i18n="passes">Passes</span><input type="number" id="passes" value="1" min="1" max="20"></label>
+        <label class="field"><span data-i18n="offsetX">Offset X (mm)</span><input type="number" id="offsetX" value="0" step="0.5"></label>
+        <label class="field"><span data-i18n="offsetY">Offset Y (mm)</span><input type="number" id="offsetY" value="0" step="0.5"></label>
+        <div class="checks">
+          <label class="check"><input type="checkbox" id="flipY" checked> <span data-i18n="flipY">Flip Y Axis</span></label>
+          <label class="check"><input type="checkbox" id="mirrorX"> <span data-i18n="mirrorX">Mirror X (PCB bottom)</span></label>
+          <label class="check"><input type="checkbox" id="optimize" checked> <span data-i18n="optimize">Optimize path order</span></label>
+        </div>
+      </div>
+
+      <div class="stats" id="stats">
+        <span><i data-i18n="stFile">File</i>: <b id="stFile">—</b></span>
+        <span><i data-i18n="stSize">Size</i>: <b id="stSize">—</b></span>
+        <span><i data-i18n="stPaths">Paths</i>: <b id="stPaths">—</b></span>
+        <span><i data-i18n="stLength">Length</i>: <b id="stLength">—</b></span>
+        <span><i data-i18n="stTime">Est. Time</i>: <b id="stTime">—</b></span>
+        <span class="pen-pill"><i data-i18n="stPen">Pen</i>: <b id="stPen">—</b></span>
+      </div>
+
+      <div class="preview-wrap" id="previewWrap">
+        <div class="preview-toolbar">
+          <button class="btn xs" id="zoomIn">+</button>
+          <button class="btn xs" id="zoomOut">−</button>
+          <button class="btn xs" id="zoomFit" data-i18n="fit">Fit</button>
+          <label class="check sm"><input type="checkbox" id="showTravel" checked> <span data-i18n="travelPaths">Travel Paths</span></label>
+          <label class="check sm"><input type="checkbox" id="showBed" checked> <span data-i18n="showBed">Bed</span></label>
+          <label class="check sm"><input type="checkbox" id="showPenWidth" checked> <span data-i18n="showPenWidth">Pen width</span></label>
+        </div>
+        <canvas id="preview"></canvas>
+        <div class="cursor-pos mono" id="cursorPos"></div>
+        <div class="legend">
+          <span><i class="lg draw"></i><span data-i18n="lgDraw">Draw Path</span></span>
+          <span><i class="lg done"></i><span data-i18n="lgDone">Completed</span></span>
+          <span><i class="lg travel"></i><span data-i18n="lgTravel">Pen Travel</span></span>
+          <span><i class="lg pen"></i><span data-i18n="lgPen">Live Pen</span></span>
+        </div>
+        <div class="empty-hint" id="emptyHint" data-i18n="emptyHint">Load a drawing to see the preview</div>
+      </div>
+    </section>
+
+    <!-- Job control -->
+    <section class="card job">
+      <div class="job-buttons">
+        <button class="btn primary big" id="btnStart">▶ <span data-i18n="start">Start Job</span></button>
+        <button class="btn warn big" id="btnPause">❚❚ <span data-i18n="pause">Pause</span></button>
+        <button class="btn big" id="btnResume">⏵ <span data-i18n="resume">Resume</span></button>
+        <button class="btn danger big" id="btnStop">■ <span data-i18n="stop">Stop</span></button>
+        <button class="btn ghost big" id="btnFrame">⬚ <span data-i18n="frame">Frame</span></button>
+        <button class="btn ghost big" id="btnSim">◎ <span data-i18n="simulate">Simulate</span></button>
+      </div>
+      <div class="progress"><div class="bar" id="progBar"></div></div>
+      <div class="job-info mono" id="jobInfo">—</div>
+    </section>
+  </section>
+</main>
+
+<footer class="app-footer">
+  <span>© 2026 <b>Eng. Seif Hussein Abd-Elmoaty Alshabory</b> · Mechatronics Engineering (Automotive Embedded Systems)</span>
+  <span class="muted">CNC Plotter Studio · All Rights Reserved</span>
+</footer>
+
+<div class="toasts" id="toasts"></div>
+
+<script src="js/i18n.js"></script>
+<script src="js/geom.js"></script>
+<script src="js/serial.js"></script>
+<script src="js/grbl.js"></script>
+<script src="js/svgparse.js"></script>
+<script src="js/tracer.js"></script>
+<script src="js/gcode.js"></script>
+<script src="js/preview.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

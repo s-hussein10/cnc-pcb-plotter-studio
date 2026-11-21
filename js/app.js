@@ -1,0 +1,731 @@
+/* CNC Plotter Studio — Main Application Controller */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const t = (k, v) => CPS.i18n.t(k, v);
+
+  const grbl = new CPS.GRBL();
+  let preview = null;
+
+  // Current loaded source & generated job
+  const state = {
+    sourceType: null,     // 'image' | 'svg' | 'gcode'
+    fileName: '',
+    raster: null,         // { w, h, gray }
+    svgData: null,        // { paths, filledPolys }
+    rawGcode: '',
+    mmPaths: [],
+    mmWidth: 0,
+    mmHeight: 0,
+    job: null,            // { lines, meta, segments, text, stats }
+    jogMode: 'cont',      // 'cont' | 'step'
+    jogStep: 1,
+    cmdHistory: [],
+    cmdHistIdx: -1
+  };
+
+  // Persistent user settings
+  const STORE_KEY = 'cps.config.v1';
+  const defaultCfg = {
+    baud: 115200,
+    jogXYFeed: 2500, jogZFeed: 400,
+    penMode: 'z', penUp: 2, penDown: 0,
+    servoUp: 0, servoDown: 90, servoDelay: 250,
+    bedW: 300, bedH: 180, travelFeed: 2000, plungeFeed: 400,
+    penWidth: 0.5, spindleS: 1000, spindleOn: false, returnHome: true,
+    traceMode: 'contour', threshold: 128, smoothing: 1.0,
+    hatchOn: false, invertOn: false,
+    targetWidth: 50, drawFeed: 1200, hatchSpacing: 0.4, passes: 1,
+    offsetX: 0, offsetY: 0, flipY: true, mirrorX: false, optimize: true
+  };
+  let cfg = { ...defaultCfg };
+
+  function loadCfg() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+      cfg = { ...defaultCfg, ...saved };
+    } catch {}
+    // Populate inputs
+    const setVal = (id, v) => { const el = $(id); if (el) el.value = v; };
+    const setChk = (id, v) => { const el = $(id); if (el) el.checked = !!v; };
+    setVal('baudSel', cfg.baud);
+    setVal('jogXYFeed', cfg.jogXYFeed);
+    setVal('jogZFeed', cfg.jogZFeed);
+    setVal('penMode', cfg.penMode);
+    setVal('penUp', cfg.penUp);
+    setVal('penDown', cfg.penDown);
+    setVal('servoUp', cfg.servoUp);
+    setVal('servoDown', cfg.servoDown);
+    setVal('servoDelay', cfg.servoDelay);
+    setVal('bedW', cfg.bedW);
+    setVal('bedH', cfg.bedH);
+    setVal('travelFeed', cfg.travelFeed);
+    setVal('plungeFeed', cfg.plungeFeed);
+    setVal('penWidth', cfg.penWidth);
+    setVal('spindleS', cfg.spindleS);
+    setChk('spindleOn', cfg.spindleOn);
+    setChk('returnHome', cfg.returnHome);
+    setVal('traceMode', cfg.traceMode);
+    setVal('threshold', cfg.threshold);
+    setVal('smoothing', cfg.smoothing);
+    setChk('hatchOn', cfg.hatchOn);
+    setChk('invertOn', cfg.invertOn);
+    setVal('targetWidth', cfg.targetWidth);
+    setVal('drawFeed', cfg.drawFeed);
+    setVal('hatchSpacing', cfg.hatchSpacing);
+    setVal('passes', cfg.passes);
+    setVal('offsetX', cfg.offsetX);
+    setVal('offsetY', cfg.offsetY);
+    setChk('flipY', cfg.flipY);
+    setChk('mirrorX', cfg.mirrorX);
+    setChk('optimize', cfg.optimize);
+    $('thrVal').textContent = cfg.threshold;
+    $('smoothVal').textContent = Number(cfg.smoothing).toFixed(1);
+    $('jogFeedLabel').textContent = 'F' + cfg.jogXYFeed;
+    updatePenModeUI();
+  }
+
+  function saveCfg() {
+    cfg.baud = Number($('baudSel').value) || 115200;
+    cfg.jogXYFeed = Number($('jogXYFeed').value) || 2500;
+    cfg.jogZFeed = Number($('jogZFeed').value) || 400;
+    cfg.penMode = $('penMode').value;
+    cfg.penUp = Number($('penUp').value);
+    cfg.penDown = Number($('penDown').value);
+    cfg.servoUp = Number($('servoUp').value);
+    cfg.servoDown = Number($('servoDown').value);
+    cfg.servoDelay = Number($('servoDelay').value);
+    cfg.bedW = Number($('bedW').value) || 300;
+    cfg.bedH = Number($('bedH').value) || 180;
+    cfg.travelFeed = Number($('travelFeed').value) || 2000;
+    cfg.plungeFeed = Number($('plungeFeed').value) || 400;
+    cfg.penWidth = Number($('penWidth').value) || 0.5;
+    cfg.spindleS = Number($('spindleS').value) || 1000;
+    cfg.spindleOn = $('spindleOn').checked;
+    cfg.returnHome = $('returnHome').checked;
+    cfg.traceMode = $('traceMode').value;
+    cfg.threshold = Number($('threshold').value);
+    cfg.smoothing = Number($('smoothing').value);
+    cfg.hatchOn = $('hatchOn').checked;
+    cfg.invertOn = $('invertOn').checked;
+    cfg.targetWidth = Number($('targetWidth').value) || 50;
+    cfg.drawFeed = Number($('drawFeed').value) || 1200;
+    cfg.hatchSpacing = Number($('hatchSpacing').value) || 0.4;
+    cfg.passes = Number($('passes').value) || 1;
+    cfg.offsetX = Number($('offsetX').value) || 0;
+    cfg.offsetY = Number($('offsetY').value) || 0;
+    cfg.flipY = $('flipY').checked;
+    cfg.mirrorX = $('mirrorX').checked;
+    cfg.optimize = $('optimize').checked;
+
+    localStorage.setItem(STORE_KEY, JSON.stringify(cfg));
+    $('jogFeedLabel').textContent = 'F' + cfg.jogXYFeed;
+    $('brandSub').textContent = `Arduino Uno · GRBL 1.1h · ${cfg.baud} baud`;
+    if (preview) {
+      preview.bed = { w: cfg.bedW, h: cfg.bedH };
+      preview.penWidth = cfg.penWidth;
+      preview.draw();
+    }
+    updatePenLabel();
+  }
+
+  // ---- Toasts & Console ----
+  function toast(msg, type = 'info', ms = 3500) {
+    const el = document.createElement('div');
+    el.className = 'toast ' + type;
+    el.textContent = msg;
+    $('toasts').appendChild(el);
+    setTimeout(() => el.remove(), ms);
+  }
+
+  function logLine(cls, text) {
+    const box = $('consoleLog');
+    const div = document.createElement('div');
+    div.className = cls;
+    div.textContent = text;
+    box.appendChild(div);
+    while (box.childElementCount > 400) box.firstChild.remove();
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function fmtTime(sec) {
+    if (!isFinite(sec) || sec < 0) return '—';
+    const s = Math.round(sec);
+    if (s < 60) return `${s}s`;
+    const m = Math.floor(s / 60), r = s % 60;
+    return `${m}m ${r}s`;
+  }
+
+  // ---- Connection & GRBL Callbacks ----
+  function updateConnUI() {
+    const pill = $('connPill');
+    const badge = $('stateBadge');
+    if (grbl.connected) {
+      pill.classList.add('on');
+      $('connText').textContent = t('connectedTo', { baud: grbl.serial.baudRate });
+      $('btnConnect').textContent = t('disconnect');
+      $('btnConnect').classList.remove('primary');
+    } else {
+      pill.classList.remove('on');
+      $('connText').textContent = t('disconnected');
+      $('btnConnect').textContent = t('connect');
+      $('btnConnect').classList.add('primary');
+    }
+    badge.textContent = grbl.connected ? grbl.state : '—';
+    badge.className = 'state-badge ' + (grbl.connected ? grbl.state : '');
+
+    const jc = $('jogCenter');
+    if (grbl.state === 'Jog' || grbl.state === 'Run') {
+      jc.textContent = t('moving');
+      jc.classList.add('moving');
+    } else {
+      jc.textContent = t('ready');
+      jc.classList.remove('moving');
+    }
+  }
+
+  grbl.onLog = (cls, msg) => logLine(cls, msg);
+  grbl.onConnect = (baud) => {
+    updateConnUI();
+    logLine('info', t('waitingGrbl'));
+    toast(t('connectedTo', { baud }), 'ok');
+  };
+  grbl.onDisconnect = (unexpected) => {
+    updateConnUI();
+    if (unexpected) toast(t('portLost'), 'error', 5000);
+  };
+  grbl.onStatus = (snap, raw) => {
+    $('droX').textContent = snap.wpos.x.toFixed(3);
+    $('droY').textContent = snap.wpos.y.toFixed(3);
+    $('droZ').textContent = snap.wpos.z.toFixed(3);
+    $('liveZ').textContent = snap.wpos.z.toFixed(3);
+    updateConnUI();
+    if (preview && !preview.simActive) preview.setLivePos(snap.wpos.x, snap.wpos.y, snap.wpos.z);
+    if ($('showStatus').checked && raw) logLine('st', raw);
+  };
+  grbl.onSettings = (s) => {
+    const set = (id, key) => { if (s[key] !== undefined) $(id).value = s[key]; };
+    set('set100', 100); set('set101', 101); set('set102', 102);
+    set('set110', 110); set('set111', 111); set('set112', 112);
+    set('set120', 120); set('set121', 121); set('set122', 122);
+    if (s[3] !== undefined) {
+      const mask = Math.round(s[3]);
+      $('invX').checked = !!(mask & 1);
+      $('invY').checked = !!(mask & 2);
+      $('invZ').checked = !!(mask & 4);
+    }
+    updateCalCalc();
+  };
+  grbl.onError = (msg, line) => {
+    toast(t('errorMsg', { e: msg, l: line || '' }), 'error', 4500);
+  };
+  grbl.onAlarm = (msg) => {
+    toast(t('alarmMsg', { a: msg }), 'error', 6000);
+  };
+  grbl.onJobProgress = (done, total, segIdx, startTime) => {
+    const pct = total ? Math.round((done / total) * 100) : 0;
+    $('progBar').style.width = pct + '%';
+    const elapsed = (Date.now() - startTime) / 1000;
+    const rem = done > 5 ? (elapsed / done) * (total - done) : 0;
+    $('jobInfo').textContent = t('jobProgress', { a: done, b: total, p: pct, el: fmtTime(elapsed), rem: fmtTime(rem) });
+    if (preview && typeof segIdx === 'number' && segIdx >= 0) preview.setCompleted(segIdx);
+  };
+  grbl.onJobEnd = (reason) => {
+    const map = {
+      done: ['jobDone', 'ok'],
+      stopped: ['jobStopped', 'warn'],
+      alarm: ['jobAlarm', 'error'],
+      reset: ['jobReset', 'warn'],
+      disconnected: ['jobDisconnected', 'error']
+    };
+    const [k, type] = map[reason] || ['jobStopped', 'info'];
+    toast(t(k), type, 4500);
+    if (reason === 'done') $('progBar').style.width = '100%';
+  };
+
+  function requireConnected() {
+    if (!grbl.connected) { toast(t('notConnected'), 'warn'); return false; }
+    if (grbl.state === 'Alarm') { toast(t('unlockFirst'), 'warn'); return false; }
+    return true;
+  }
+
+  // ---- File Loading & Processing ----
+  let rebuildTimer = null;
+  function scheduleRebuild() {
+    clearTimeout(rebuildTimer);
+    rebuildTimer = setTimeout(rebuild, 80);
+  }
+
+  function handleFile(file) {
+    if (!file) return;
+    const name = file.name;
+    const ext = name.split('.').pop().toLowerCase();
+    state.fileName = name;
+
+    if (ext === 'svg') {
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = CPS.svgparse.parseSVG(reader.result);
+          if (!parsed.paths.length) { toast(t('svgNoPaths'), 'warn'); return; }
+          state.sourceType = 'svg';
+          state.svgData = parsed;
+          state.raster = null;
+          state.rawGcode = '';
+          $('traceMode').value = 'vector';
+          $('thumb').className = 'thumb';
+          $('thumb').innerHTML = `<img src="${URL.createObjectURL(file)}" alt="">`;
+          $('traceRow').classList.remove('disabled');
+          $('paramRow')?.classList.remove('disabled');
+          saveCfg();
+          rebuild();
+        } catch (err) {
+          toast(t('loadError', { e: err.message }), 'error');
+        }
+      };
+      reader.readAsText(file);
+    } else if (['gcode', 'nc', 'ngc', 'tap', 'gc', 'cnc', 'txt'].includes(ext)) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        state.sourceType = 'gcode';
+        state.rawGcode = reader.result;
+        state.raster = null;
+        state.svgData = null;
+        $('thumb').className = 'thumb code';
+        $('thumb').textContent = 'G-CODE';
+        $('traceRow').classList.add('disabled');
+        rebuild();
+      };
+      reader.readAsText(file);
+    } else if (file.type.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'].includes(ext)) {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        state.sourceType = 'image';
+        state.raster = CPS.tracer.rasterize(img);
+        state.svgData = null;
+        state.rawGcode = '';
+        if ($('traceMode').value === 'vector') $('traceMode').value = 'contour';
+        $('thumb').className = 'thumb';
+        $('thumb').innerHTML = `<img src="${url}" alt="">`;
+        $('traceRow').classList.remove('disabled');
+        saveCfg();
+        rebuild();
+      };
+      img.onerror = () => toast(t('loadError', { e: 'Image decode error' }), 'error');
+      img.src = url;
+    } else {
+      toast(t('unsupported'), 'error');
+    }
+  }
+
+  function rebuild() {
+    saveCfg();
+    if (!state.sourceType) return;
+
+    if (state.sourceType === 'gcode') {
+      const parsed = CPS.gcode.parseGcode(state.rawGcode, Math.max(cfg.penDown + 0.05, 0.05));
+      state.job = parsed;
+      state.mmPaths = [];
+      updateStats(parsed);
+      preview.setData(parsed.segments, parsed.stats.bounds);
+      $('emptyHint').classList.add('hidden');
+      return;
+    }
+
+    let rawPaths = [];
+    if (state.sourceType === 'image' && state.raster) {
+      const pxPerMm = state.raster.w / Math.max(1, cfg.targetWidth);
+      const hatchSpacingPx = Math.max(1.2, cfg.hatchSpacing * pxPerMm);
+      const mode = cfg.traceMode === 'vector' ? 'contour' : cfg.traceMode;
+      rawPaths = CPS.tracer.trace(state.raster, {
+        mode,
+        threshold: cfg.threshold,
+        smoothing: cfg.smoothing,
+        invert: cfg.invertOn,
+        hatch: cfg.hatchOn,
+        hatchSpacingPx
+      });
+    } else if (state.sourceType === 'svg' && state.svgData) {
+      rawPaths = state.svgData.paths.slice();
+      if (cfg.hatchOn && state.svgData.filledPolys.length) {
+        const b = CPS.geom.bounds(rawPaths);
+        const scale = b && b.w > 0 ? b.w / Math.max(1, cfg.targetWidth) : 1;
+        const hatchUnits = Math.max(0.2, cfg.hatchSpacing * scale);
+        const hPaths = CPS.geom.hatch(state.svgData.filledPolys, hatchUnits, 45);
+        rawPaths = rawPaths.concat(hPaths);
+      }
+    }
+
+    if (!rawPaths.length) {
+      state.job = null;
+      preview.setData([], null);
+      $('emptyHint').classList.remove('hidden');
+      toast(t('geomEmpty'), 'warn');
+      return;
+    }
+
+    const laid = CPS.gcode.layoutPaths(rawPaths, cfg);
+    state.mmPaths = laid.paths;
+    state.mmWidth = laid.width;
+    state.mmHeight = laid.height;
+
+    const job = CPS.gcode.generate(laid.paths, cfg);
+    state.job = job;
+    updateStats(job, laid.width, laid.height);
+    preview.setData(job.segments, job.stats.bounds);
+    $('emptyHint').classList.add('hidden');
+  }
+
+  function updateStats(job, w, h) {
+    const b = job.stats.bounds;
+    const width = w !== undefined ? w : (b ? b.w : 0);
+    const height = h !== undefined ? h : (b ? b.h : 0);
+    $('stFile').textContent = state.fileName || '—';
+    $('stSize').textContent = `${width.toFixed(1)} × ${height.toFixed(1)} mm`;
+    $('stPaths').textContent = String(job.stats.paths);
+    $('stLength').textContent = `${job.stats.drawLen.toFixed(1)} mm`;
+    $('stTime').textContent = fmtTime(job.stats.estSeconds);
+    updatePenLabel();
+  }
+
+  function updatePenLabel() {
+    $('stPen').textContent = cfg.penMode === 'servo'
+      ? `S${cfg.servoUp} / S${cfg.servoDown}`
+      : `Z${cfg.penUp} / Z${cfg.penDown}`;
+    $('penNote').textContent = cfg.penMode === 'servo'
+      ? t('servoSaved', { up: cfg.servoUp, down: cfg.servoDown })
+      : t('penSaved', { up: cfg.penUp, down: cfg.penDown });
+  }
+
+  function updatePenModeUI() {
+    const isServo = $('penMode').value === 'servo';
+    $('zPenBox').classList.toggle('hidden', isServo);
+    $('servoPenBox').classList.toggle('hidden', !isServo);
+    updatePenLabel();
+  }
+
+  function updateCalCalc() {
+    const ax = Number($('calAxis').value);
+    const cmd = Number($('calCmd').value) || 0;
+    const meas = Number($('calMeas').value) || 0;
+    const cur = grbl.settings[100 + ax] || Number($(`set${100 + ax}`).value) || 0;
+    if (cur > 0 && cmd > 0 && meas > 0) {
+      const nw = (cur * cmd / meas).toFixed(3);
+      $('calResult').textContent = t('calResult', { cur: cur.toFixed(3), nw });
+    } else {
+      $('calResult').textContent = '—';
+    }
+  }
+
+  function downloadFile(filename, content, mime) {
+    const blob = new Blob([content], { type: mime });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  // ---- Wire up all UI events ----
+  function initUI() {
+    CPS.i18n.apply();
+    if (!CPS.SerialPort.isSupported()) $('serialBanner').classList.remove('hidden');
+
+    preview = new CPS.Preview($('preview'), $('cursorPos'));
+    loadCfg();
+    preview.bed = { w: cfg.bedW, h: cfg.bedH };
+    preview.penWidth = cfg.penWidth;
+    preview.fit();
+
+    CPS.i18n.onChange(() => {
+      updateConnUI();
+      updatePenLabel();
+      updateCalCalc();
+    });
+
+    // Top bar
+    $('btnLang').addEventListener('click', () => CPS.i18n.toggle());
+    $('baudSel').addEventListener('change', saveCfg);
+
+    $('btnConnect').addEventListener('click', async () => {
+      if (grbl.connected) {
+        await grbl.disconnect();
+      } else {
+        try {
+          $('connText').textContent = t('connecting');
+          await grbl.connect(Number($('baudSel').value) || 115200);
+        } catch (err) {
+          updateConnUI();
+          if (err && err.name !== 'NotFoundError') toast(err.message || String(err), 'error');
+        }
+      }
+    });
+
+    $('btnUnlock').addEventListener('click', () => {
+      if (!grbl.connected) return toast(t('notConnected'), 'warn');
+      grbl.sendLine('$X');
+    });
+
+    $('btnReturnZero').addEventListener('click', () => {
+      if (!requireConnected()) return;
+      if (cfg.penMode === 'servo') grbl.sendLine(`M3 S${Math.round(cfg.servoUp)}`);
+      else grbl.sendLine(`G90 G0 Z${cfg.penUp}`);
+      grbl.sendLine('G90 G0 X0 Y0');
+    });
+
+    $('btnEstop').addEventListener('click', () => {
+      if (!grbl.connected) return;
+      grbl.softReset();
+      toast(t('jobEstop'), 'error', 5000);
+    });
+
+    // Jog mode tabs & step chips
+    $('jogModeTabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('.tab');
+      if (!btn) return;
+      state.jogMode = btn.dataset.mode;
+      $('jogModeTabs').querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b === btn));
+      $('stepSizes').classList.toggle('hidden', state.jogMode !== 'step');
+    });
+    $('stepSizes').addEventListener('click', (e) => {
+      const ch = e.target.closest('.chip');
+      if (!ch) return;
+      state.jogStep = Number(ch.dataset.step) || 1;
+      $('stepSizes').querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c === ch));
+    });
+
+    // Jog buttons (continuous hold OR fixed step)
+    document.querySelectorAll('.jog-btn').forEach(btn => {
+      const axis = btn.dataset.axis;
+      const dir = Number(btn.dataset.dir);
+      const feed = () => axis === 'Z' ? (Number($('jogZFeed').value) || 400) : (Number($('jogXYFeed').value) || 2500);
+
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        if (!requireConnected()) return;
+        btn.classList.add('active');
+        btn.setPointerCapture(e.pointerId);
+        if (state.jogMode === 'step') {
+          grbl.jogStep(axis, dir * state.jogStep, feed());
+        } else {
+          grbl.startContinuousJog(axis, dir, feed());
+        }
+      });
+      const stop = () => {
+        btn.classList.remove('active');
+        if (state.jogMode === 'cont') grbl.stopJog();
+      };
+      btn.addEventListener('pointerup', stop);
+      btn.addEventListener('pointercancel', stop);
+    });
+
+    // Keyboard jogging (arrow keys + PgUp/PgDn)
+    window.addEventListener('keydown', (e) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+      if (!grbl.connected || grbl.job.active) return;
+      const map = { ArrowLeft: ['X', -1], ArrowRight: ['X', 1], ArrowUp: ['Y', 1], ArrowDown: ['Y', -1], PageUp: ['Z', 1], PageDown: ['Z', -1] };
+      const m = map[e.key];
+      if (!m) return;
+      e.preventDefault();
+      const [axis, dir] = m;
+      const feed = axis === 'Z' ? (Number($('jogZFeed').value) || 400) : (Number($('jogXYFeed').value) || 2500);
+      grbl.jogStep(axis, dir * state.jogStep, feed);
+    });
+
+    // Zero & Home buttons
+    $('btnZeroAll').addEventListener('click', () => { if (requireConnected()) grbl.sendLine('G10 L20 P1 X0 Y0 Z0'); });
+    $('btnZeroXY').addEventListener('click', () => { if (requireConnected()) grbl.sendLine('G10 L20 P1 X0 Y0'); });
+    $('btnZeroZ').addEventListener('click', () => { if (requireConnected()) grbl.sendLine('G10 L20 P1 Z0'); });
+    $('btnHome').addEventListener('click', () => { if (grbl.connected) grbl.sendLine('$H'); else toast(t('notConnected'), 'warn'); });
+
+    // Calibration tabs
+    $('calibTabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('.tab');
+      if (!btn) return;
+      $('calibTabs').querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b === btn));
+      ['tabPen', 'tabAxes', 'tabMachine'].forEach(id => $(id).classList.toggle('hidden', id !== btn.dataset.tab));
+    });
+
+    // Pen calibration
+    $('penMode').addEventListener('change', () => { updatePenModeUI(); scheduleRebuild(); });
+    $('capUp').addEventListener('click', () => { $('penUp').value = Number(grbl.wpos.z.toFixed(3)); saveCfg(); scheduleRebuild(); });
+    $('capDown').addEventListener('click', () => { $('penDown').value = Number(grbl.wpos.z.toFixed(3)); saveCfg(); scheduleRebuild(); });
+    $('saveUp').addEventListener('click', () => { saveCfg(); scheduleRebuild(); toast(t('penSaved', { up: cfg.penUp, down: cfg.penDown }), 'ok'); });
+    $('saveDown').addEventListener('click', () => { saveCfg(); scheduleRebuild(); toast(t('penSaved', { up: cfg.penUp, down: cfg.penDown }), 'ok'); });
+    $('testUp').addEventListener('click', () => { if (requireConnected()) grbl.sendLine(`G90 G0 Z${Number($('penUp').value)}`); });
+    $('testDown').addEventListener('click', () => { if (requireConnected()) grbl.sendLine(`G90 G1 Z${Number($('penDown').value)} F${Number($('plungeFeed').value) || 400}`); });
+    $('testServoUp').addEventListener('click', () => { if (requireConnected()) grbl.sendLine(`M3 S${Math.round(Number($('servoUp').value))}`); });
+    $('testServoDown').addEventListener('click', () => { if (requireConnected()) grbl.sendLine(`M3 S${Math.round(Number($('servoDown').value))}`); });
+    $('saveServo').addEventListener('click', () => { saveCfg(); scheduleRebuild(); toast(t('servoSaved', { up: cfg.servoUp, down: cfg.servoDown }), 'ok'); });
+
+    // GRBL settings read/write
+    $('btnReadSettings').addEventListener('click', () => {
+      if (!grbl.connected) return toast(t('notConnected'), 'warn');
+      grbl.sendLine('$$');
+    });
+    $('btnWriteSettings').addEventListener('click', () => {
+      if (!grbl.connected) return toast(t('notConnected'), 'warn');
+      if (!confirm(t('confirmWrite'))) return;
+      const cmds = [];
+      [100, 101, 102, 110, 111, 112, 120, 121, 122].forEach(k => {
+        const v = Number($(`set${k}`).value);
+        if (isFinite(v) && v > 0) cmds.push(`$${k}=${v}`);
+      });
+      const mask = ($('invX').checked ? 1 : 0) | ($('invY').checked ? 2 : 0) | ($('invZ').checked ? 4 : 0);
+      cmds.push(`$3=${mask}`);
+      cmds.forEach(c => grbl.sendLine(c));
+      toast(t('settingsWritten'), 'ok');
+    });
+
+    // Steps/mm calibration wizard
+    ['calAxis', 'calCmd', 'calMeas'].forEach(id => $(id).addEventListener('input', updateCalCalc));
+    $('calMove').addEventListener('click', () => {
+      if (!requireConnected()) return;
+      const axes = ['X', 'Y', 'Z'];
+      const ax = axes[Number($('calAxis').value)] || 'X';
+      const dist = Number($('calCmd').value) || 50;
+      const feed = ax === 'Z' ? (Number($('jogZFeed').value) || 400) : (Number($('jogXYFeed').value) || 1500);
+      grbl.jogStep(ax, dist, feed);
+    });
+    $('calApply').addEventListener('click', () => {
+      if (!grbl.connected) return toast(t('notConnected'), 'warn');
+      const ax = Number($('calAxis').value);
+      const cur = grbl.settings[100 + ax] || Number($(`set${100 + ax}`).value) || 0;
+      const cmd = Number($('calCmd').value) || 0;
+      const meas = Number($('calMeas').value) || 0;
+      if (!(cur > 0 && cmd > 0 && meas > 0)) return toast(t('needSettings'), 'warn');
+      const nw = Number((cur * cmd / meas).toFixed(3));
+      $(`set${100 + ax}`).value = nw;
+      grbl.sendLine(`$${100 + ax}=${nw}`);
+      grbl.sendLine('$$');
+      toast(`$${100 + ax}=${nw}`, 'ok');
+    });
+
+    // Console
+    const sendConsole = () => {
+      const val = $('consoleInput').value.trim();
+      if (!val) return;
+      if (!grbl.connected) return toast(t('notConnected'), 'warn');
+      state.cmdHistory.unshift(val);
+      state.cmdHistIdx = -1;
+      $('consoleInput').value = '';
+      if (val === '?') grbl.realtime('?');
+      else grbl.sendLine(val);
+    };
+    $('btnSend').addEventListener('click', sendConsole);
+    $('consoleInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') sendConsole();
+      else if (e.key === 'ArrowUp' && state.cmdHistory.length) {
+        state.cmdHistIdx = Math.min(state.cmdHistory.length - 1, state.cmdHistIdx + 1);
+        $('consoleInput').value = state.cmdHistory[state.cmdHistIdx];
+      } else if (e.key === 'ArrowDown') {
+        state.cmdHistIdx = Math.max(-1, state.cmdHistIdx - 1);
+        $('consoleInput').value = state.cmdHistIdx >= 0 ? state.cmdHistory[state.cmdHistIdx] : '';
+      }
+    });
+    $('btnClearLog').addEventListener('click', () => { $('consoleLog').innerHTML = ''; });
+    document.querySelectorAll('.quick .chip').forEach(ch => {
+      ch.addEventListener('click', () => {
+        if (!grbl.connected) return toast(t('notConnected'), 'warn');
+        const c = ch.dataset.cmd;
+        if (c === '?') grbl.realtime('?'); else grbl.sendLine(c);
+      });
+    });
+
+    // Dropzone & file input
+    const dz = $('dropZone');
+    $('fileInput').addEventListener('change', (e) => { handleFile(e.target.files[0]); e.target.value = ''; });
+    dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('drag'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
+    dz.addEventListener('drop', (e) => {
+      e.preventDefault(); dz.classList.remove('drag');
+      if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+    });
+
+    // Live parameter changes
+    ['traceMode', 'hatchOn', 'invertOn', 'targetWidth', 'drawFeed', 'hatchSpacing', 'passes',
+      'offsetX', 'offsetY', 'flipY', 'mirrorX', 'optimize', 'penUp', 'penDown', 'servoUp',
+      'servoDown', 'servoDelay', 'travelFeed', 'plungeFeed', 'spindleS', 'spindleOn', 'returnHome',
+      'bedW', 'bedH', 'penWidth', 'jogXYFeed', 'jogZFeed'
+    ].forEach(id => {
+      const el = $(id);
+      if (el) el.addEventListener('change', scheduleRebuild);
+    });
+
+    $('threshold').addEventListener('input', () => { $('thrVal').textContent = $('threshold').value; scheduleRebuild(); });
+    $('smoothing').addEventListener('input', () => { $('smoothVal').textContent = Number($('smoothing').value).toFixed(1); scheduleRebuild(); });
+
+    // Preview controls
+    $('zoomIn').addEventListener('click', () => preview.zoomCenter(1.25));
+    $('zoomOut').addEventListener('click', () => preview.zoomCenter(0.8));
+    $('zoomFit').addEventListener('click', () => preview.fit());
+    $('showTravel').addEventListener('change', () => { preview.showTravel = $('showTravel').checked; preview.draw(); });
+    $('showBed').addEventListener('change', () => { preview.showBed = $('showBed').checked; preview.draw(); });
+    $('showPenWidth').addEventListener('change', () => { preview.showPenWidth = $('showPenWidth').checked; preview.draw(); });
+
+    // Downloads
+    $('btnDlGcode').addEventListener('click', () => {
+      if (!state.job) return toast(t('dlNone'), 'warn');
+      const base = (state.fileName || 'drawing').replace(/\.[^.]+$/, '');
+      downloadFile(base + '.gcode', state.job.text, 'text/plain');
+    });
+    $('btnDlSvg').addEventListener('click', () => {
+      if (!state.mmPaths.length) return toast(t('dlNone'), 'warn');
+      const base = (state.fileName || 'drawing').replace(/\.[^.]+$/, '');
+      downloadFile(base + '.svg', CPS.gcode.toSVG(state.mmPaths, state.mmWidth, state.mmHeight), 'image/svg+xml');
+    });
+
+    // Job control buttons
+    $('btnStart').addEventListener('click', () => {
+      if (!state.job) return toast(t('noFile'), 'warn');
+      if (!requireConnected()) return;
+      if (grbl.job.active) return toast(t('jobRunning'), 'warn');
+      const upStr = cfg.penMode === 'servo' ? `S${cfg.servoUp}` : `Z${cfg.penUp} mm`;
+      const dnStr = cfg.penMode === 'servo' ? `S${cfg.servoDown}` : `Z${cfg.penDown} mm`;
+      if (!confirm(t('confirmStart', { up: upStr, down: dnStr }))) return;
+      preview.stopSimulation();
+      preview.setCompleted(-1);
+      $('progBar').style.width = '0%';
+      grbl.startJob(state.job.lines, state.job.meta);
+    });
+
+    $('btnPause').addEventListener('click', () => { if (grbl.job.active) grbl.pauseJob(); else if (grbl.connected) grbl.feedHold(); });
+    $('btnResume').addEventListener('click', () => { if (grbl.job.active) grbl.resumeJob(); else if (grbl.connected) grbl.cycleStart(); });
+    $('btnStop').addEventListener('click', () => {
+      if (grbl.job.active) grbl.stopJob();
+      else if (grbl.connected) grbl.softReset();
+    });
+
+    $('btnFrame').addEventListener('click', () => {
+      if (!state.job || !state.job.stats.bounds) return toast(t('noFile'), 'warn');
+      if (!requireConnected()) return;
+      const b = state.job.stats.bounds;
+      toast(t('framing'), 'info');
+      if (cfg.penMode === 'servo') grbl.sendLine(`M3 S${Math.round(cfg.servoUp)}`);
+      else grbl.sendLine(`G90 G0 Z${cfg.penUp}`);
+      grbl.sendLine(`G90 G0 X${b.minX.toFixed(2)} Y${b.minY.toFixed(2)}`);
+      grbl.sendLine(`G1 X${b.maxX.toFixed(2)} Y${b.minY.toFixed(2)} F${cfg.travelFeed}`);
+      grbl.sendLine(`G1 X${b.maxX.toFixed(2)} Y${b.maxY.toFixed(2)}`);
+      grbl.sendLine(`G1 X${b.minX.toFixed(2)} Y${b.maxY.toFixed(2)}`);
+      grbl.sendLine(`G1 X${b.minX.toFixed(2)} Y${b.minY.toFixed(2)}`);
+    });
+
+    $('btnSim').addEventListener('click', () => {
+      if (!state.job) return toast(t('noFile'), 'warn');
+      if (preview.simActive) {
+        preview.stopSimulation();
+        $('btnSim').querySelector('span').textContent = t('simulate');
+      } else {
+        $('btnSim').querySelector('span').textContent = t('stopSim');
+        preview.startSimulation(() => {
+          $('btnSim').querySelector('span').textContent = t('simulate');
+          toast(t('simDone'), 'ok');
+        });
+      }
+    });
+
+    updateConnUI();
+  }
+
+  window.addEventListener('DOMContentLoaded', initUI);
+})();

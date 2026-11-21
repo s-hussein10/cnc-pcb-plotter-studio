@@ -1,0 +1,169 @@
+/* CNC Plotter Studio — translations (English / Arabic) */
+window.CPS = window.CPS || {};
+
+CPS.i18n = (function () {
+  const dict = {
+    en: {
+      langLabel: 'عربي',
+      connect: 'Connect', disconnect: 'Disconnect', unlock: 'Unlock ($X)', returnZero: 'Return Zero', estop: 'E-STOP',
+      noSerial: 'Your browser does not support Web Serial. Please use Google Chrome or Microsoft Edge (desktop). If you opened the file directly and it still fails, run serve.bat.',
+      jogTitle: 'Manual Jog Control', jogCont: 'Continuous (Hold)', jogStep: 'Fixed Step (mm)',
+      bed: 'Bed', gantry: 'Gantry', ready: 'Ready', moving: 'Moving…',
+      penUp: 'Pen Up', penDown: 'Pen Down', xySpeed: 'X/Y Speed (mm/min)', zSpeed: 'Z Speed (mm/min)',
+      zeroAll: 'Zero All (X0 Y0 Z0)', zeroXY: 'Zero X Y Only', zeroZ: 'Zero Z Only', home: 'Home ($H)',
+      jogHint: 'Keyboard: ← → ↑ ↓ = X/Y, PgUp / PgDn = Z',
+      calibTitle: 'Calibration & Setup', liveZ: 'Live Z',
+      tabPen: 'Pen Height (Z)', tabAxes: 'Axis Steps/mm', tabMachine: 'Machine',
+      penMode: 'Pen Lift Method', penModeZ: 'Z Axis Stepper (G0 Z)', penModeServo: 'Servo (M3 S / GRBL-Servo)',
+      capture: 'Capture', save: 'Save', test: 'Test', servoUp: 'Up (S)', servoDown: 'Down (S)', servoDelay: 'Delay (ms)',
+      testUp: 'Test Up', testDown: 'Test Down',
+      penHint: 'Jog Z down until the pen just touches the board → Capture "Pen Down". Raise 1–2 mm → Capture "Pen Up". Then Save.',
+      stepsmm: 'Steps/mm', maxRate: 'Max rate', accel: 'Accel', invert: 'Invert',
+      readSettings: 'Read from GRBL ($$)', writeSettings: 'Write to GRBL',
+      calcTitle: 'Steps/mm Calibration Wizard', axis: 'Axis', commanded: 'Commanded (mm)', measured: 'Measured (mm)',
+      calMove: '1) Move commanded distance', calApply: '2) Apply new steps/mm',
+      calHint: 'Formula: steps/mm = (motor steps × microsteps) ÷ screw lead. e.g. 200 × 16 ÷ 8 mm = 400',
+      calResult: 'Current: {cur} → New: {nw} steps/mm',
+      bedW: 'Bed Width X (mm)', bedH: 'Bed Height Y (mm)', travelFeed: 'Travel Speed (mm/min)', plungeFeed: 'Pen Z Speed (mm/min)',
+      penWidth: 'Pen Tip Width (mm)', spindleS: 'Spindle Speed (S)',
+      spindleOn: 'Turn spindle ON during job (M3) — for engraving instead of pen',
+      returnHomeOpt: 'Return to X0 Y0 when job finishes',
+      console: 'Console', showStatus: 'Status', clear: 'Clear', consolePh: 'G-code or $ command…', send: 'Send',
+      wsTitle: 'Drawing Workspace & Live Preview', dlSvg: 'Download SVG', dlGcode: 'Download G-Code',
+      dropMain: 'Drop a drawing file here or click to browse',
+      dropSub: 'Supports .svg, .gcode / .nc, and images (.png / .jpg / .webp)', browse: 'Browse File',
+      traceMode: 'Trace Mode', modeVector: 'SVG Vector Paths (exact)', modeContour: 'Shape Contours (Logo / Line Art)',
+      modeCenter: 'Centerline (Thin Lines / Sketch)', modeHatch: 'Fill Hatch Only',
+      threshold: 'Threshold / Contrast', smoothing: 'Smoothing', hatchOn: 'Dark Hatching (fill)', invertOn: 'Invert Colors',
+      targetWidth: 'Target Width (mm → Scale)', drawFeed: 'Draw Speed (mm/min)', hatchSpacing: 'Hatch Spacing (mm)',
+      passes: 'Passes', offsetX: 'Offset X (mm)', offsetY: 'Offset Y (mm)',
+      flipY: 'Flip Y Axis', mirrorX: 'Mirror X (PCB bottom)', optimize: 'Optimize path order',
+      stFile: 'File', stSize: 'Size', stPaths: 'Paths', stLength: 'Length', stTime: 'Est. Time', stPen: 'Pen',
+      fit: 'Fit', travelPaths: 'Travel Paths', showBed: 'Bed', showPenWidth: 'Pen width',
+      lgDraw: 'Draw Path', lgDone: 'Completed', lgTravel: 'Pen Travel', lgPen: 'Live Pen',
+      emptyHint: 'Load a drawing to see the preview',
+      start: 'Start Job', pause: 'Pause', resume: 'Resume', stop: 'Stop', frame: 'Frame', simulate: 'Simulate', stopSim: 'Stop Sim',
+      disconnected: 'Disconnected', connectedTo: 'Connected ({baud})', connecting: 'Connecting…',
+      waitingGrbl: 'Port opened — waiting for GRBL…', welcome: 'GRBL ready: {v}',
+      notConnected: 'Not connected to the machine.', unlockFirst: 'Machine is in ALARM. Press Unlock ($X) or Home first.',
+      jobRunning: 'A job is running.', busy: 'Machine is busy ({s}). Wait until it is Idle.',
+      noFile: 'Load a drawing first.',
+      confirmStart: 'Start drawing?\n\n• Make sure X0 Y0 is set at the board corner (Zero X Y)\n• Make sure Pen Up / Pen Down are calibrated\n\nPen Up = {up}   Pen Down = {down}',
+      jobDone: 'Job finished ✔', jobStopped: 'Job stopped.', jobAlarm: 'Job aborted: ALARM.', jobReset: 'Job aborted: controller reset.',
+      jobDisconnected: 'Job aborted: disconnected.', jobEstop: 'EMERGENCY STOP sent. Press Unlock ($X) to continue.',
+      portLost: 'Serial port lost (cable unplugged?).',
+      penSaved: 'Saved in browser: Pen Up = {up} mm | Pen Down = {down} mm',
+      servoSaved: 'Saved in browser: Servo Up = S{up} | Down = S{down}',
+      settingsWritten: 'Settings sent to GRBL.', confirmWrite: 'Write these settings to the GRBL EEPROM?',
+      needSettings: 'Read settings first ($$).',
+      unsupported: 'Unsupported file type.', loadError: 'Could not load file: {e}',
+      svgNoPaths: 'No drawable paths found in this SVG.',
+      jobProgress: 'Line {a} / {b} · {p}% · elapsed {el} · remaining ≈ {rem}',
+      jobIdle: 'No job running', framing: 'Framing the drawing area…',
+      errorMsg: '{e} on line: {l}',
+      alarmMsg: '{a}',
+      softLimit: 'Soft limits are on and the machine is not homed — jog distance limited.',
+      geomEmpty: 'Nothing to draw with the current settings (try adjusting threshold or invert).',
+      dlNone: 'Nothing to download yet.',
+      simDone: 'Simulation finished.'
+    },
+    ar: {
+      langLabel: 'English',
+      connect: 'اتصال', disconnect: 'قطع الاتصال', unlock: 'فتح القفل ($X)', returnZero: 'رجوع للصفر', estop: 'إيقاف طوارئ',
+      noSerial: 'المتصفح ده مش بيدعم Web Serial. استخدم Google Chrome أو Microsoft Edge على الكمبيوتر. ولو فتحت الملف مباشرة ولسه مش شغال، شغّل serve.bat.',
+      jogTitle: 'التحكم اليدوي في الحركة', jogCont: 'حركة مستمرة (اضغط مطولاً)', jogStep: 'خطوة ثابتة (مم)',
+      bed: 'السرير', gantry: 'الجسر', ready: 'جاهز', moving: 'بيتحرك…',
+      penUp: 'رفع القلم', penDown: 'إنزال القلم', xySpeed: 'سرعة X/Y (مم/دقيقة)', zSpeed: 'سرعة Z (مم/دقيقة)',
+      zeroAll: 'تصفير الكل (X0 Y0 Z0)', zeroXY: 'تصفير X و Y بس', zeroZ: 'تصفير Z بس', home: 'رجوع للهوم ($H)',
+      jogHint: 'الكيبورد: ← → ↑ ↓ = X/Y ، PgUp / PgDn = Z',
+      calibTitle: 'المعايرة والإعدادات', liveZ: 'Z الحالي',
+      tabPen: 'ارتفاع القلم (Z)', tabAxes: 'خطوات/مم للمحاور', tabMachine: 'الماكينة',
+      penMode: 'طريقة رفع القلم', penModeZ: 'موتور محور Z (G0 Z)', penModeServo: 'سيرفو (M3 S / GRBL-Servo)',
+      capture: 'التقاط', save: 'حفظ', test: 'تجربة', servoUp: 'رفع (S)', servoDown: 'إنزال (S)', servoDelay: 'تأخير (ms)',
+      testUp: 'تجربة رفع', testDown: 'تجربة إنزال',
+      penHint: 'نزّل Z لحد ما سن القلم يلمس اللوحة بالظبط ← دوس "التقاط" تحت إنزال القلم. ارفع 1–2 مم ← "التقاط" تحت رفع القلم. وبعدين حفظ.',
+      stepsmm: 'خطوة/مم', maxRate: 'أقصى سرعة', accel: 'التسارع', invert: 'عكس',
+      readSettings: 'قراءة من GRBL ($$)', writeSettings: 'كتابة على GRBL',
+      calcTitle: 'معالج معايرة خطوات/مم', axis: 'المحور', commanded: 'المسافة المطلوبة (مم)', measured: 'المسافة المقاسة (مم)',
+      calMove: '1) حرّك المسافة المطلوبة', calApply: '2) طبّق القيمة الجديدة',
+      calHint: 'المعادلة: خطوة/مم = (خطوات الموتور × المايكروستيب) ÷ خطوة الاسكرو. مثال: 200 × 16 ÷ 8 مم = 400',
+      calResult: 'الحالي: {cur} ← الجديد: {nw} خطوة/مم',
+      bedW: 'عرض السرير X (مم)', bedH: 'طول السرير Y (مم)', travelFeed: 'سرعة التنقل (مم/دقيقة)', plungeFeed: 'سرعة Z للقلم (مم/دقيقة)',
+      penWidth: 'سُمك سن القلم (مم)', spindleS: 'سرعة السبيندل (S)',
+      spindleOn: 'تشغيل السبيندل أثناء الشغل (M3) — للحفر بدل القلم',
+      returnHomeOpt: 'الرجوع لـ X0 Y0 بعد ما الشغل يخلص',
+      console: 'الكونسول', showStatus: 'الحالة', clear: 'مسح', consolePh: 'أمر G-code أو $…', send: 'إرسال',
+      wsTitle: 'مساحة الرسم والمعاينة المباشرة', dlSvg: 'تحميل SVG', dlGcode: 'تحميل G-Code',
+      dropMain: 'اسحب ملف الرسمة هنا أو دوس للاختيار',
+      dropSub: 'بيدعم .svg و .gcode / .nc والصور (.png / .jpg / .webp)', browse: 'اختيار ملف',
+      traceMode: 'طريقة التتبع', modeVector: 'مسارات SVG (بالظبط)', modeContour: 'حدود الأشكال (لوجو / رسم خطي)',
+      modeCenter: 'خط المنتصف (خطوط رفيعة / اسكتش)', modeHatch: 'تظليل الملء بس',
+      threshold: 'العتبة / التباين', smoothing: 'التنعيم', hatchOn: 'تظليل الأماكن الغامقة (ملء)', invertOn: 'عكس الألوان',
+      targetWidth: 'العرض المطلوب (مم ← المقياس)', drawFeed: 'سرعة الرسم (مم/دقيقة)', hatchSpacing: 'مسافة التظليل (مم)',
+      passes: 'عدد المرات', offsetX: 'إزاحة X (مم)', offsetY: 'إزاحة Y (مم)',
+      flipY: 'قلب محور Y', mirrorX: 'مراية X (الوش التحتاني للـ PCB)', optimize: 'ترتيب المسارات لتقليل الحركة',
+      stFile: 'الملف', stSize: 'المقاس', stPaths: 'المسارات', stLength: 'الطول', stTime: 'الوقت المتوقع', stPen: 'القلم',
+      fit: 'ملائمة', travelPaths: 'مسارات التنقل', showBed: 'السرير', showPenWidth: 'سُمك القلم',
+      lgDraw: 'مسار الرسم', lgDone: 'اتنفذ', lgTravel: 'تنقل القلم', lgPen: 'مكان القلم',
+      emptyHint: 'افتح رسمة علشان تشوف المعاينة',
+      start: 'ابدأ الرسم', pause: 'إيقاف مؤقت', resume: 'استكمال', stop: 'إيقاف', frame: 'تحديد الإطار', simulate: 'محاكاة', stopSim: 'إيقاف المحاكاة',
+      disconnected: 'غير متصل', connectedTo: 'متصل ({baud})', connecting: 'جاري الاتصال…',
+      waitingGrbl: 'البورت اتفتح — مستني GRBL…', welcome: 'GRBL جاهز: {v}',
+      notConnected: 'مش متصل بالماكينة.', unlockFirst: 'الماكينة في وضع ALARM. دوس فتح القفل ($X) أو Home الأول.',
+      jobRunning: 'فيه شغل شغال دلوقتي.', busy: 'الماكينة مشغولة ({s}). استنى لحد ما تبقى Idle.',
+      noFile: 'افتح رسمة الأول.',
+      confirmStart: 'تبدأ الرسم؟\n\n• اتأكد إن X0 Y0 متظبط على ركن اللوحة (تصفير X و Y)\n• اتأكد إن رفع وإنزال القلم متعايرين\n\nرفع القلم = {up}   إنزال القلم = {down}',
+      jobDone: 'الرسم خلص ✔', jobStopped: 'الشغل اتوقف.', jobAlarm: 'الشغل اتلغى: ALARM.', jobReset: 'الشغل اتلغى: الكنترولر عمل ريست.',
+      jobDisconnected: 'الشغل اتلغى: الاتصال اتقطع.', jobEstop: 'اتبعت إيقاف طوارئ. دوس فتح القفل ($X) علشان تكمل.',
+      portLost: 'البورت اتقطع (الكابل اتشال؟).',
+      penSaved: 'تم الحفظ في المتصفح: Pen Up = {up} مم | Pen Down = {down} مم',
+      servoSaved: 'تم الحفظ في المتصفح: سيرفو رفع = S{up} | إنزال = S{down}',
+      settingsWritten: 'الإعدادات اتبعتت لـ GRBL.', confirmWrite: 'تكتب الإعدادات دي على EEPROM بتاع GRBL؟',
+      needSettings: 'اقرأ الإعدادات الأول ($$).',
+      unsupported: 'نوع الملف مش مدعوم.', loadError: 'مش قادر أفتح الملف: {e}',
+      svgNoPaths: 'مفيش مسارات ترسم في ملف الـ SVG ده.',
+      jobProgress: 'سطر {a} / {b} · {p}% · فات {el} · فاضل ≈ {rem}',
+      jobIdle: 'مفيش شغل شغال', framing: 'بيرسم إطار منطقة الرسم…',
+      errorMsg: '{e} في السطر: {l}',
+      alarmMsg: '{a}',
+      softLimit: 'الـ Soft limits شغالة والماكينة مش عاملة Home — مسافة الحركة اتحددت.',
+      geomEmpty: 'مفيش حاجة ترسم بالإعدادات دي (جرب تغير العتبة أو عكس الألوان).',
+      dlNone: 'مفيش حاجة تتحمل لسه.',
+      simDone: 'المحاكاة خلصت.'
+    }
+  };
+
+  let lang = localStorage.getItem('cps.lang') || 'en';
+  if (!dict[lang]) lang = 'en';
+  const listeners = [];
+
+  function t(key, vars) {
+    let s = (dict[lang] && dict[lang][key]) || dict.en[key] || key;
+    if (vars) for (const k in vars) s = s.split('{' + k + '}').join(vars[k]);
+    return s;
+  }
+
+  function apply() {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+    document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.placeholder = t(el.dataset.i18nPh); });
+    const ll = document.getElementById('langLabel');
+    if (ll) ll.textContent = t('langLabel');
+  }
+
+  function set(l) {
+    if (!dict[l]) return;
+    lang = l;
+    localStorage.setItem('cps.lang', l);
+    apply();
+    listeners.forEach(f => f(l));
+  }
+
+  return {
+    t, apply, set,
+    toggle() { set(lang === 'en' ? 'ar' : 'en'); },
+    get lang() { return lang; },
+    onChange(f) { listeners.push(f); }
+  };
+})();
