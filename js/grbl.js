@@ -11,13 +11,17 @@ CPS.GRBL = class GRBL {
     this.mpos = { x: 0, y: 0, z: 0 };
     this.wco = { x: 0, y: 0, z: 0 };
     this.wpos = { x: 0, y: 0, z: 0 };
+    this.pins = '';
+    this.probeTriggered = false;
+    this.lastProbe = null;
     this.settings = {};
 
     // Character-counting streaming protocol (GRBL RX buffer = 128 bytes)
     this.RX_BUFFER_SIZE = 120;
-    this._inFlight = [];      // [{ len, line, isJob, jobIdx }]
+    this._inFlight = [];      // [{ len, line, isJob, jobIdx, onOk, onErr }]
     this._inFlightBytes = 0;
-    this._cmdQueue = [];      // non-job interactive commands
+    this._cmdQueue = [];      // [{ line, onOk, onErr }]
+    this._probeWaiter = null;
 
     // Job state
     this.job = {
@@ -44,6 +48,7 @@ CPS.GRBL = class GRBL {
     this.onJobEnd = () => {};
     this.onError = () => {};
     this.onAlarm = () => {};
+    this.onProbe = () => {};
 
     this.serial.onLine = (line) => this._handleLine(line);
     this.serial.onDisconnect = (unexpected) => this._handleDisconnect(unexpected);
@@ -169,6 +174,12 @@ CPS.GRBL = class GRBL {
 
   softReset() {
     this.stopJog();
+    if (this._probeWaiter) {
+      this._probeWaiter.reject(new Error('Reset during probe'));
+      this._probeWaiter = null;
+    }
+    this._inFlight.forEach(it => { if (it.onErr) it.onErr(new Error('Reset')); });
+    this._cmdQueue.forEach(it => { if (it.onErr) it.onErr(new Error('Reset')); });
     this._inFlight = [];
     this._inFlightBytes = 0;
     this._cmdQueue = [];
@@ -185,8 +196,50 @@ CPS.GRBL = class GRBL {
     if (!this.connected) return;
     const clean = line.trim();
     if (!clean) return;
-    this._cmdQueue.push(clean);
+    this._cmdQueue.push({ line: clean });
     this._pump();
+  }
+
+  sendCommand(line) {
+    return new Promise((resolve, reject) => {
+      if (!this.connected) return reject(new Error('Not connected'));
+      const clean = line.trim();
+      if (!clean) return resolve();
+      this._cmdQueue.push({ line: clean, onOk: resolve, onErr: reject });
+      this._pump();
+    });
+  }
+
+  /** Run a single GRBL G38.2 Z-probe and resolve with { mpos, wpos, ok }. */
+  probeZ(maxDepth = 15, feed = 40) {
+    return new Promise((resolve, reject) => {
+      if (!this.connected) return reject(new Error('Not connected'));
+      if (this._probeWaiter) return reject(new Error('Probe already active'));
+      const timer = setTimeout(() => {
+        if (this._probeWaiter) {
+          this._probeWaiter = null;
+          reject(new Error('Probe timed out'));
+        }
+      }, 60000);
+      this._probeWaiter = {
+        resolve: (res) => { clearTimeout(timer); resolve(res); },
+        reject: (err) => { clearTimeout(timer); reject(err); }
+      };
+      const d = Math.abs(Number(maxDepth) || 15).toFixed(3);
+      const f = Math.max(5, Math.round(Number(feed) || 40));
+      this._cmdQueue.push({
+        line: `G38.2 G91 Z-${d} F${f}`,
+        onErr: (err) => {
+          if (this._probeWaiter) {
+            const w = this._probeWaiter;
+            this._probeWaiter = null;
+            w.reject(err);
+          }
+        }
+      });
+      this._cmdQueue.push({ line: 'G90' });
+      this._pump();
+    });
   }
 
   // ---- Jogging ----
@@ -268,9 +321,9 @@ CPS.GRBL = class GRBL {
     }, 120);
   }
 
-  _sendImmediate(line, isJob, jobIdx, quiet = false) {
+  _sendImmediate(line, isJob, jobIdx, quiet = false, onOk = null, onErr = null) {
     const len = line.length + 1;
-    this._inFlight.push({ len, line, isJob, jobIdx });
+    this._inFlight.push({ len, line, isJob, jobIdx, onOk, onErr });
     this._inFlightBytes += len;
     this.serial.writeLine(line);
     if (!quiet) this.onLog('tx', '> ' + line);
@@ -281,10 +334,10 @@ CPS.GRBL = class GRBL {
     // Interactive commands take priority when no job is active
     while (this._cmdQueue.length) {
       const next = this._cmdQueue[0];
-      const len = next.length + 1;
+      const len = next.line.length + 1;
       if (this._inFlightBytes + len > this.RX_BUFFER_SIZE) break;
       this._cmdQueue.shift();
-      this._sendImmediate(next, false, -1, false);
+      this._sendImmediate(next.line, false, -1, false, next.onOk, next.onErr);
     }
 
     if (this.job.active && !this.job.paused) {
@@ -329,6 +382,7 @@ CPS.GRBL = class GRBL {
       const item = this._inFlight.shift();
       if (item) {
         this._inFlightBytes = Math.max(0, this._inFlightBytes - item.len);
+        if (item.onOk) item.onOk();
         if (item.isJob && this.job.active) {
           this.job.doneCount++;
           this.onJobProgress(this.job.doneCount, this.job.lines.length, this.job.meta[item.jobIdx], this.job.startTime);
@@ -354,6 +408,7 @@ CPS.GRBL = class GRBL {
       const msg = `error:${code} — ${desc}`;
       this.onLog('err', msg + (item ? `  [${item.line}]` : ''));
       this.onError(msg, item ? item.line : '');
+      if (item && item.onErr) item.onErr(new Error(msg));
       this._pump();
       return;
     }
@@ -366,11 +421,38 @@ CPS.GRBL = class GRBL {
       this.state = 'Alarm';
       this.onLog('alarm', desc);
       this.onAlarm(desc);
+      if (this._probeWaiter) {
+        const w = this._probeWaiter;
+        this._probeWaiter = null;
+        w.reject(new Error(desc));
+      }
       if (this.job.active) {
         this.job.active = false;
         this.onJobEnd('alarm');
       }
       this.onStatus(this._snapshot());
+      return;
+    }
+
+    // 5b. Probe result [PRB:x,y,z:ok]
+    const prbMatch = /^\[PRB:([-+]?\d*\.?\d+),([-+]?\d*\.?\d+),([-+]?\d*\.?\d+):(\d)\]/.exec(s);
+    if (prbMatch) {
+      const mx = Number(prbMatch[1]), my = Number(prbMatch[2]), mz = Number(prbMatch[3]);
+      const ok = prbMatch[4] === '1';
+      const res = {
+        ok,
+        mpos: { x: mx, y: my, z: mz },
+        wpos: { x: mx - this.wco.x, y: my - this.wco.y, z: mz - this.wco.z }
+      };
+      this.lastProbe = res;
+      this.onLog('info', s);
+      this.onProbe(res);
+      if (this._probeWaiter) {
+        const w = this._probeWaiter;
+        this._probeWaiter = null;
+        if (ok) w.resolve(res);
+        else w.reject(new Error('Probe did not contact workpiece'));
+      }
       return;
     }
 
@@ -394,6 +476,7 @@ CPS.GRBL = class GRBL {
     this.state = mainState;
 
     let hasMPos = false, hasWPos = false;
+    let pins = '';
     for (let i = 1; i < parts.length; i++) {
       const p = parts[i];
       if (p.startsWith('MPos:')) {
@@ -407,8 +490,12 @@ CPS.GRBL = class GRBL {
       } else if (p.startsWith('WCO:')) {
         const [x, y, z] = p.slice(4).split(',').map(Number);
         this.wco = { x: x || 0, y: y || 0, z: z || 0 };
+      } else if (p.startsWith('Pn:')) {
+        pins = p.slice(3);
       }
     }
+    this.pins = pins;
+    this.probeTriggered = pins.includes('P');
 
     if (hasMPos && !hasWPos) {
       this.wpos = {
@@ -433,7 +520,9 @@ CPS.GRBL = class GRBL {
       state: this.state,
       mpos: { ...this.mpos },
       wpos: { ...this.wpos },
-      wco: { ...this.wco }
+      wco: { ...this.wco },
+      pins: this.pins,
+      probeTriggered: this.probeTriggered
     };
   }
 };

@@ -55,6 +55,7 @@ b{font-weight:600}
 .btn.ghost{background:transparent}
 .btn.xs{padding:5px 9px;font-size:12px;border-radius:7px}
 .btn.big{padding:10px 14px;font-size:13.5px}
+.btn.full{width:100%}
 .btn.on{background:rgba(0,220,130,.15);border-color:var(--ok);color:#86F7C3}
 
 input[type=number],input[type=text],select{
@@ -164,6 +165,22 @@ input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;margin:0}
 .axes-table input[type=number]{padding:5px 6px;font-family:var(--mono);font-size:12px}
 .axes-table td.ax{font-weight:700;font-family:var(--mono);width:22px;text-align:center}
 .ax.x{color:#FF3B5C}.ax.y{color:#00DC82}.ax.z{color:#FACC15}
+
+/* ---------- z-probe & height map ---------- */
+.probe-status-bar{
+  display:flex;align-items:center;justify-content:space-between;
+  margin-top:8px;padding:7px 10px;border-radius:8px;background:var(--bg2);border:1px solid var(--line);font-size:12px;
+}
+.probe-pill{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:99px;font:600 11.5px var(--mono);background:#161F1C;border:1px solid var(--line2);color:var(--muted)}
+.probe-pill .dot{width:7px;height:7px;border-radius:50%;background:#52665C}
+.probe-pill.triggered{background:rgba(250,204,21,.16);border-color:#FACC15;color:#FACC15}
+.probe-pill.triggered .dot{background:#FACC15;box-shadow:0 0 8px #FACC15}
+.hmap-grid{display:grid;gap:3px;margin-top:8px;direction:ltr}
+.hmap-grid:empty{display:none}
+.hmap-cell{
+  padding:4px 2px;border-radius:5px;text-align:center;font:10px var(--mono);color:#090C0B;font-weight:700;
+  border:1px solid rgba(0,0,0,.25);
+}
 
 /* ---------- console ---------- */
 .console{height:170px;overflow:auto;background:#060807;border:1px solid var(--line);border-radius:8px;padding:8px;font:11.5px/1.45 var(--mono);direction:ltr;text-align:left}

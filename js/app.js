@@ -20,7 +20,9 @@
     jogMode: 'cont',      // 'cont' | 'step'
     jogStep: 1,
     cmdHistory: [],
-    cmdHistIdx: -1
+    cmdHistIdx: -1,
+    heightMap: null,      // { minX, minY, maxX, maxY, cols, rows, grid }
+    probing: false
   };
 
   // Persistent user settings
@@ -35,7 +37,9 @@
     traceMode: 'contour', threshold: 128, smoothing: 1.0,
     hatchOn: false, invertOn: false,
     targetWidth: 50, drawFeed: 1200, hatchSpacing: 0.4, passes: 1,
-    offsetX: 0, offsetY: 0, flipY: true, mirrorX: false, optimize: true
+    offsetX: 0, offsetY: 0, flipY: true, mirrorX: false, optimize: true,
+    probeDepth: 15, probeFeed: 40, probePlate: 0, probeRetract: 2,
+    hmapCols: 4, hmapRows: 4, applyHmap: true
   };
   let cfg = { ...defaultCfg };
 
@@ -78,6 +82,13 @@
     setChk('flipY', cfg.flipY);
     setChk('mirrorX', cfg.mirrorX);
     setChk('optimize', cfg.optimize);
+    setVal('probeDepth', cfg.probeDepth);
+    setVal('probeFeed', cfg.probeFeed);
+    setVal('probePlate', cfg.probePlate);
+    setVal('probeRetract', cfg.probeRetract);
+    setVal('hmapCols', cfg.hmapCols);
+    setVal('hmapRows', cfg.hmapRows);
+    setChk('applyHmap', cfg.applyHmap);
     $('thrVal').textContent = cfg.threshold;
     $('smoothVal').textContent = Number(cfg.smoothing).toFixed(1);
     $('jogFeedLabel').textContent = 'F' + cfg.jogXYFeed;
@@ -116,6 +127,13 @@
     cfg.flipY = $('flipY').checked;
     cfg.mirrorX = $('mirrorX').checked;
     cfg.optimize = $('optimize').checked;
+    cfg.probeDepth = Number($('probeDepth').value) || 15;
+    cfg.probeFeed = Number($('probeFeed').value) || 40;
+    cfg.probePlate = Number($('probePlate').value) || 0;
+    cfg.probeRetract = Number($('probeRetract').value) || 2;
+    cfg.hmapCols = Math.max(2, Math.min(12, Math.round(Number($('hmapCols').value) || 4)));
+    cfg.hmapRows = Math.max(2, Math.min(12, Math.round(Number($('hmapRows').value) || 4)));
+    cfg.applyHmap = $('applyHmap').checked;
 
     localStorage.setItem(STORE_KEY, JSON.stringify(cfg));
     $('jogFeedLabel').textContent = 'F' + cfg.jogXYFeed;
@@ -198,6 +216,11 @@
     $('droY').textContent = snap.wpos.y.toFixed(3);
     $('droZ').textContent = snap.wpos.z.toFixed(3);
     $('liveZ').textContent = snap.wpos.z.toFixed(3);
+    const pp = $('probePill'), pt = $('probeText');
+    if (pp && pt) {
+      pp.classList.toggle('triggered', !!snap.probeTriggered);
+      pt.textContent = snap.probeTriggered ? t('probeTriggered') : t('probeOpen');
+    }
     updateConnUI();
     if (preview && !preview.simActive) preview.setLivePos(snap.wpos.x, snap.wpos.y, snap.wpos.z);
     if ($('showStatus').checked && raw) logLine('st', raw);
@@ -323,7 +346,10 @@
     if (!state.sourceType) return;
 
     if (state.sourceType === 'gcode') {
-      const parsed = CPS.gcode.parseGcode(state.rawGcode, Math.max(cfg.penDown + 0.05, 0.05));
+      let parsed = CPS.gcode.parseGcode(state.rawGcode, Math.max(cfg.penDown + 0.05, 0.05));
+      if (state.heightMap && cfg.applyHmap) {
+        parsed = CPS.gcode.applyHeightMap(parsed, state.heightMap, Math.max(cfg.penDown + 0.05, 0.05), 2.0);
+      }
       state.job = parsed;
       state.mmPaths = [];
       updateStats(parsed);
@@ -369,7 +395,10 @@
     state.mmWidth = laid.width;
     state.mmHeight = laid.height;
 
-    const job = CPS.gcode.generate(laid.paths, cfg);
+    let job = CPS.gcode.generate(laid.paths, cfg);
+    if (state.heightMap && cfg.applyHmap && cfg.penMode === 'z') {
+      job = CPS.gcode.applyHeightMap(job, state.heightMap, Math.max(cfg.penDown + 0.05, 0.05), 2.0);
+    }
     state.job = job;
     updateStats(job, laid.width, laid.height);
     preview.setData(job.segments, job.stats.bounds);
@@ -543,8 +572,137 @@
       const btn = e.target.closest('.tab');
       if (!btn) return;
       $('calibTabs').querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b === btn));
-      ['tabPen', 'tabAxes', 'tabMachine'].forEach(id => $(id).classList.toggle('hidden', id !== btn.dataset.tab));
+      ['tabPen', 'tabProbe', 'tabAxes', 'tabMachine'].forEach(id => $(id).classList.toggle('hidden', id !== btn.dataset.tab));
     });
+
+    // Z-Probe & PCB Auto-Leveling
+    function renderHeightMap() {
+      const box = $('hmapGrid');
+      const note = $('hmapNote');
+      if (!state.heightMap) {
+        box.innerHTML = '';
+        note.className = 'note';
+        note.textContent = t('hmapNone');
+        return;
+      }
+      const { cols, rows, grid } = state.heightMap;
+      let minZ = Infinity, maxZ = -Infinity;
+      for (const row of grid) for (const v of row) {
+        if (v < minZ) minZ = v;
+        if (v > maxZ) maxZ = v;
+      }
+      const delta = maxZ - minZ;
+      note.className = 'note ok';
+      note.textContent = t('hmapDone', {
+        n: cols * rows,
+        min: minZ.toFixed(3),
+        max: maxZ.toFixed(3),
+        d: delta.toFixed(3)
+      });
+      box.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+      box.innerHTML = '';
+      // Display top row (maxY) first so it matches physical board view
+      for (let r = rows - 1; r >= 0; r--) {
+        for (let c = 0; c < cols; c++) {
+          const v = grid[r][c];
+          const norm = delta > 1e-4 ? (v - minZ) / delta : 0.5;
+          // Color from red/low (#FF3B5C) -> emerald (#00DC82) -> yellow/high (#FACC15)
+          const hue = 135 - (1 - norm) * 60 + norm * 30;
+          const cell = document.createElement('div');
+          cell.className = 'hmap-cell';
+          cell.style.background = `hsl(${Math.round(hue)}, 82%, 52%)`;
+          cell.textContent = (v >= 0 ? '+' : '') + v.toFixed(2);
+          box.appendChild(cell);
+        }
+      }
+    }
+
+    $('btnAutoProbe').addEventListener('click', async () => {
+      if (!requireConnected()) return;
+      if (grbl.job.active || state.probing) return toast(t('jobRunning'), 'warn');
+      saveCfg();
+      if (!confirm(t('confirmProbe'))) return;
+      state.probing = true;
+      $('btnAutoProbe').disabled = true;
+      toast(t('probing'), 'info');
+      try {
+        const res = await grbl.probeZ(cfg.probeDepth, cfg.probeFeed);
+        const plate = Number(cfg.probePlate) || 0;
+        const retract = Math.max(0.5, Number(cfg.probeRetract) || 2);
+        await grbl.sendCommand(`G10 L20 P1 Z${plate.toFixed(3)}`);
+        await grbl.sendCommand(`G90 G0 Z${(plate + retract).toFixed(3)}`);
+        toast(t('probeOk', { z: res.wpos.z.toFixed(3) }), 'ok', 5000);
+      } catch (err) {
+        toast(t('probeFail', { e: err.message || err }), 'error', 5000);
+      } finally {
+        state.probing = false;
+        $('btnAutoProbe').disabled = false;
+      }
+    });
+
+    $('btnScanMap').addEventListener('click', async () => {
+      if (!requireConnected()) return;
+      if (grbl.job.active || state.probing) return toast(t('jobRunning'), 'warn');
+      if (!state.job || !state.job.stats.bounds) return toast(t('noFile'), 'warn');
+      saveCfg();
+      const b = state.job.stats.bounds;
+      const cols = cfg.hmapCols, rows = cfg.hmapRows;
+      const total = cols * rows;
+      if (!confirm(t('confirmHmap', { n: total, gx: cols, gy: rows }))) return;
+
+      state.probing = true;
+      $('btnScanMap').disabled = true;
+      $('btnAutoProbe').disabled = true;
+      const retract = Math.max(0.5, Number(cfg.probeRetract) || 2);
+      const grid = Array.from({ length: rows }, () => new Array(cols).fill(0));
+      let count = 0;
+
+      try {
+        await grbl.sendCommand(`G90 G0 Z${retract.toFixed(3)}`);
+        for (let r = 0; r < rows; r++) {
+          const y = rows > 1 ? b.minY + (b.maxY - b.minY) * (r / (rows - 1)) : b.minY;
+          const rev = r % 2 === 1;
+          for (let ci = 0; ci < cols; ci++) {
+            const c = rev ? (cols - 1 - ci) : ci;
+            const x = cols > 1 ? b.minX + (b.maxX - b.minX) * (c / (cols - 1)) : b.minX;
+            count++;
+            $('hmapNote').textContent = t('hmapScanning', { a: count, b: total });
+            await grbl.sendCommand(`G90 G0 X${x.toFixed(3)} Y${y.toFixed(3)}`);
+            const res = await grbl.probeZ(cfg.probeDepth, cfg.probeFeed);
+            grid[r][c] = res.wpos.z - (Number(cfg.probePlate) || 0);
+            await grbl.sendCommand(`G90 G0 Z${retract.toFixed(3)}`);
+          }
+        }
+        await grbl.sendCommand(`G90 G0 X${b.minX.toFixed(3)} Y${b.minY.toFixed(3)}`);
+        state.heightMap = { minX: b.minX, minY: b.minY, maxX: b.maxX, maxY: b.maxY, cols, rows, grid };
+        renderHeightMap();
+        rebuild();
+        toast(t('hmapDone', {
+          n: total,
+          min: Math.min(...grid.flat()).toFixed(3),
+          max: Math.max(...grid.flat()).toFixed(3),
+          d: (Math.max(...grid.flat()) - Math.min(...grid.flat())).toFixed(3)
+        }), 'ok', 6000);
+      } catch (err) {
+        toast(t('probeFail', { e: err.message || err }), 'error', 6000);
+      } finally {
+        state.probing = false;
+        $('btnScanMap').disabled = false;
+        $('btnAutoProbe').disabled = false;
+      }
+    });
+
+    $('btnClearMap').addEventListener('click', () => {
+      state.heightMap = null;
+      renderHeightMap();
+      rebuild();
+      toast(t('hmapCleared'), 'info');
+    });
+
+    ['probeDepth', 'probeFeed', 'probePlate', 'probeRetract', 'hmapCols', 'hmapRows'].forEach(id => {
+      $(id).addEventListener('change', saveCfg);
+    });
+    $('applyHmap').addEventListener('change', () => { saveCfg(); rebuild(); });
 
     // Pen calibration
     $('penMode').addEventListener('change', () => { updatePenModeUI(); scheduleRebuild(); });

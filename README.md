@@ -16,6 +16,7 @@ A standalone, zero-dependency web application for converting images, SVG files, 
   - Continuous hold jogging and fixed-step jogging (`0.1` to `50 mm`) + keyboard shortcuts (`← → ↑ ↓`, `PgUp/PgDn`).
   - Live DRO (`X / Y / Z`) work coordinates and GRBL state badge (`Idle`, `Run`, `Jog`, `Hold`, `Alarm`).
   - **Pen Height Calibration:** Supports both **Z-Axis Stepper** (`G0/G1 Z`) and **Servo** (`M3 S`), plus optional **Spindle ON (`M3`)** mode for PCB copper engraving.
+  - **Auto Z-Probe & PCB Auto-Leveling (Height Map):** Live `A5 (SCL)` probe status indicator (`Pn:P`), one-click `G38.2` Auto Z-Zero with configurable touch-plate thickness, and multi-point grid Height Map scanning with bilinear Z interpolation applied directly to G-code.
   - **Steps/mm Wizard:** Reads/writes GRBL EEPROM settings (`$$`, `$100–$122`, `$3` direction invert) and calculates exact `steps/mm` from measured travel.
 - **Built-In Vectorizer & CAM Engine:**
   - Imports `.svg`, `.png`, `.jpg`, `.webp`, and pre-generated `.gcode` / `.nc` files (e.g., from FlatCAM).

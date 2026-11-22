@@ -124,6 +124,7 @@
 
       <div class="tabs" id="calibTabs">
         <button class="tab active" data-tab="tabPen" data-i18n="tabPen">Pen Height (Z)</button>
+        <button class="tab" data-tab="tabProbe" data-i18n="tabProbe">Z-Probe</button>
         <button class="tab" data-tab="tabAxes" data-i18n="tabAxes">Axis Steps/mm</button>
         <button class="tab" data-tab="tabMachine" data-i18n="tabMachine">Machine</button>
       </div>
@@ -161,6 +162,42 @@
 
         <div class="note ok" id="penNote"></div>
         <p class="hint" data-i18n="penHint">Jog Z down until the pen just touches the board → Capture "Pen Down". Raise 1–2 mm → Capture "Pen Up". Then Save.</p>
+      </div>
+
+      <!-- Z-Probe & Auto-Leveling tab -->
+      <div class="tab-body hidden" id="tabProbe">
+        <div class="probe-status-bar">
+          <span class="muted" data-i18n="probeState">Probe Pin (A5)</span>
+          <span class="probe-pill" id="probePill"><span class="dot"></span><span id="probeText" data-i18n="probeOpen">OPEN</span></span>
+        </div>
+
+        <div class="subcard">
+          <div class="subhead"><span data-i18n="probeSingleTitle">Auto Z-Zero Probe (G38.2)</span></div>
+          <div class="grid2 tight">
+            <label class="field"><span data-i18n="probeDepth">Max Depth (mm)</span><input type="number" id="probeDepth" value="15" min="1" step="1"></label>
+            <label class="field"><span data-i18n="probeFeed">Feed (mm/min)</span><input type="number" id="probeFeed" value="40" min="5" step="5"></label>
+            <label class="field"><span data-i18n="probePlate">Plate Thick (mm)</span><input type="number" id="probePlate" value="0" min="0" step="0.1"></label>
+            <label class="field"><span data-i18n="probeRetract">Retract (mm)</span><input type="number" id="probeRetract" value="2" min="0.5" step="0.5"></label>
+          </div>
+          <button class="btn primary full" id="btnAutoProbe" style="margin-top:8px" data-i18n="runProbe">Run Auto Z-Probe</button>
+        </div>
+
+        <div class="subcard">
+          <div class="subhead"><span data-i18n="hmapTitle">PCB Auto-Leveling (Height Map)</span></div>
+          <div class="grid2 tight">
+            <label class="field"><span data-i18n="gridX">Grid X</span><input type="number" id="hmapCols" value="4" min="2" max="12"></label>
+            <label class="field"><span data-i18n="gridY">Grid Y</span><input type="number" id="hmapRows" value="4" min="2" max="12"></label>
+          </div>
+          <div class="grid2 tight">
+            <button class="btn primary xs" id="btnScanMap" data-i18n="scanMap">Scan Height Map</button>
+            <button class="btn xs" id="btnClearMap" data-i18n="clearMap">Clear Map</button>
+          </div>
+          <label class="check" style="margin-top:8px"><input type="checkbox" id="applyHmap" checked> <span data-i18n="applyHmap">Apply Height Map to G-Code</span></label>
+          <div class="note" id="hmapNote" data-i18n="hmapNone">No Height Map scanned yet.</div>
+          <div class="hmap-grid" id="hmapGrid"></div>
+        </div>
+
+        <p class="hint" data-i18n="hmapHint">Connect GND → Bit and A5 (SCL) → Copper PCB. Remove clips before turning ON the spindle!</p>
       </div>
 
       <!-- Axes tab -->

@@ -303,5 +303,100 @@ CPS.gcode = (function () {
     return out.join('\n');
   }
 
-  return { layoutPaths, generate, parseGcode, toSVG };
+  /** Bilinear interpolation on a probed PCB height map. */
+  function sampleHeightMap(map, x, y) {
+    if (!map || !map.grid || !map.grid.length) return 0;
+    const cols = map.cols, rows = map.rows;
+    const tx = map.maxX > map.minX ? Math.max(0, Math.min(1, (x - map.minX) / (map.maxX - map.minX))) : 0;
+    const ty = map.maxY > map.minY ? Math.max(0, Math.min(1, (y - map.minY) / (map.maxY - map.minY))) : 0;
+    const fx = tx * (cols - 1), fy = ty * (rows - 1);
+    const c0 = Math.floor(fx), c1 = Math.min(cols - 1, c0 + 1);
+    const r0 = Math.floor(fy), r1 = Math.min(rows - 1, r0 + 1);
+    const u = fx - c0, v = fy - r0;
+    const z00 = map.grid[r0][c0], z10 = map.grid[r0][c1];
+    const z01 = map.grid[r1][c0], z11 = map.grid[r1][c1];
+    const z0 = z00 * (1 - u) + z10 * u;
+    const z1 = z01 * (1 - u) + z11 * u;
+    return z0 * (1 - v) + z1 * v;
+  }
+
+  /**
+   * Apply a probed Z height map to a generated/parsed G-code job.
+   * Subdivides long cutting/drawing G1 XY moves (<= maxSegLen mm) so Z tracks board warp smoothly.
+   */
+  function applyHeightMap(job, map, penDownThreshold = 0.05, maxSegLen = 2.0) {
+    if (!job || !map || !map.grid) return job;
+    const outLines = [];
+    const outMeta = [];
+    let cx = 0, cy = 0, cz = 2;
+    let abs = true, motion = 0;
+
+    for (let i = 0; i < job.lines.length; i++) {
+      const raw = job.lines[i];
+      const segIdx = job.meta[i];
+      const clean = raw.replace(/;.*$/, '').replace(/\(.*?\)/g, '').trim();
+      if (!clean) { outLines.push(raw); outMeta.push(segIdx); continue; }
+
+      const words = clean.toUpperCase().match(/[A-Z][-+]?(?:\d+\.?\d*|\.\d+)/g) || [];
+      let nx = cx, ny = cy, nz = cz;
+      let hasX = false, hasY = false, hasZ = false, feedWord = null;
+      let hasArc = false;
+
+      for (const w of words) {
+        const c = w[0], v = parseFloat(w.slice(1));
+        if (isNaN(v)) continue;
+        if (c === 'G') {
+          if (v === 0) motion = 0;
+          else if (v === 1) motion = 1;
+          else if (v === 2) { motion = 2; hasArc = true; }
+          else if (v === 3) { motion = 3; hasArc = true; }
+          else if (v === 90) abs = true;
+          else if (v === 91) abs = false;
+        } else if (c === 'X') { nx = abs ? v : cx + v; hasX = true; }
+        else if (c === 'Y') { ny = abs ? v : cy + v; hasY = true; }
+        else if (c === 'Z') { nz = abs ? v : cz + v; hasZ = true; }
+        else if (c === 'F') { feedWord = w; }
+      }
+
+      if (abs && motion === 1 && !hasArc) {
+        if (hasZ && !hasX && !hasY && nz <= penDownThreshold) {
+          // Plunge move: shift Z by height map at current XY
+          const dz = sampleHeightMap(map, cx, cy);
+          const adjZ = nz + dz;
+          outLines.push(`G1 Z${fmt(adjZ)}${feedWord ? ' ' + feedWord : ''}`);
+          outMeta.push(segIdx);
+          cz = nz;
+          continue;
+        }
+        if ((hasX || hasY) && nz <= penDownThreshold) {
+          // Cutting/drawing XY move: subdivide and adjust Z along the segment
+          const dist = Math.hypot(nx - cx, ny - cy);
+          const steps = Math.max(1, Math.ceil(dist / Math.max(0.5, maxSegLen)));
+          for (let s = 1; s <= steps; s++) {
+            const t = s / steps;
+            const px = cx + (nx - cx) * t;
+            const py = cy + (ny - cy) * t;
+            const pz = cz + (nz - cz) * t + sampleHeightMap(map, px, py);
+            outLines.push(`G1 X${fmt(px)} Y${fmt(py)} Z${fmt(pz)}${s === 1 && feedWord ? ' ' + feedWord : ''}`);
+            outMeta.push(segIdx);
+          }
+          cx = nx; cy = ny; cz = nz;
+          continue;
+        }
+      }
+
+      cx = nx; cy = ny; cz = nz;
+      outLines.push(raw);
+      outMeta.push(segIdx);
+    }
+
+    return {
+      ...job,
+      lines: outLines,
+      meta: outMeta,
+      text: outLines.join('\n')
+    };
+  }
+
+  return { layoutPaths, generate, parseGcode, toSVG, sampleHeightMap, applyHeightMap };
 })();
