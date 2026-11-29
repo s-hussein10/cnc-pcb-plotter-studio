@@ -9,6 +9,7 @@ CPS.Preview = class Preview {
 
     this.segments = [];
     this.bounds = null;
+    this.alignmentPins = null;
     this.completedSeg = -1;
     this.livePos = { x: 0, y: 0, z: 0 };
     this.bed = { w: 300, h: 180 };
@@ -172,7 +173,28 @@ CPS.Preview = class Preview {
     if (this.showBed) this._drawBed(ctx);
     this._drawAxes(ctx);
     this._drawPaths(ctx);
+    if (this.alignmentPins && this.alignmentPins.length) this._drawPins(ctx);
     this._drawLivePen(ctx);
+  }
+
+  _drawPins(ctx) {
+    ctx.save();
+    for (const p of this.alignmentPins) {
+      const [px, py] = this.toScreen(p.x, p.y);
+      const r = Math.max(5, 1.6 * this.scale);
+      ctx.strokeStyle = '#FACC15';
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.16)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(px - r - 4, py); ctx.lineTo(px + r + 4, py);
+      ctx.moveTo(px, py - r - 4); ctx.lineTo(px, py + r + 4);
+      ctx.stroke();
+      ctx.fillStyle = '#FACC15';
+      ctx.font = 'bold 11px monospace';
+      ctx.fillText(`${p.label} (${p.x.toFixed(1)}, ${p.y.toFixed(1)})`, px + r + 6, py - 4);
+    }
+    ctx.restore();
   }
 
   _drawGrid(ctx) {

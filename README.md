@@ -19,6 +19,7 @@ A standalone, zero-dependency web application for converting images, SVG files, 
   - **Auto Z-Probe & PCB Auto-Leveling (Height Map):** Live `A5 (SCL)` probe status indicator (`Pn:P`), one-click `G38.2` Auto Z-Zero with configurable touch-plate thickness, and multi-point grid Height Map scanning with bilinear Z interpolation applied directly to G-code.
   - **Steps/mm Wizard:** Reads/writes GRBL EEPROM settings (`$$`, `$100–$122`, `$3` direction invert) and calculates exact `steps/mm` from measured travel.
 - **Built-In Vectorizer & CAM Engine:**
+  - **1-Layer & 2-Layer (Double-Sided) PCB Modes:** Built-in interactive step-by-step workflow guide, separate Top/Bottom layer slots with automatic Mirror-X/Y flipping, and automatic **Alignment Holes Peck-Drilling G-Code Generator** with live pin coordinates shown on the 2D preview.
   - Imports `.svg`, `.png`, `.jpg`, `.webp`, and pre-generated `.gcode` / `.nc` files (e.g., from FlatCAM).
   - Trace modes: **SVG Vector Paths**, **Shape Contours (Marching Squares)**, **Centerline (Zhang-Suen Thinning)**, and **Dark Hatching Fill**.
   - Nearest-neighbor path optimization, path joining, Y-flip, **Mirror X (for PCB bottom layer)**, multi-pass support, and SVG / G-code export.

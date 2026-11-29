@@ -398,5 +398,107 @@ CPS.gcode = (function () {
     };
   }
 
-  return { layoutPaths, generate, parseGcode, toSVG, sampleHeightMap, applyHeightMap };
+  /**
+   * Compute 2 symmetric alignment pin positions for 2-Layer PCB flipping.
+   * - flipAxis === 'x' (Left <-> Right mirror): pins sit on midY at (minX - margin) and (maxX + margin)
+   * - flipAxis === 'y' (Top <-> Bottom mirror): pins sit on midX at (minY - margin) and (maxY + margin)
+   */
+  function computeAlignmentPins(bounds, flipAxis = 'x', margin = 5) {
+    if (!bounds) return null;
+    const m = Math.max(1, Number(margin) || 5);
+    const midX = (bounds.minX + bounds.maxX) / 2;
+    const midY = (bounds.minY + bounds.maxY) / 2;
+    if (flipAxis === 'y') {
+      return [
+        { x: midX, y: bounds.minY - m, label: 'PIN 1' },
+        { x: midX, y: bounds.maxY + m, label: 'PIN 2' }
+      ];
+    }
+    return [
+      { x: bounds.minX - m, y: midY, label: 'PIN 1' },
+      { x: bounds.maxX + m, y: midY, label: 'PIN 2' }
+    ];
+  }
+
+  /**
+   * Generate safe peck-drilling G-code for the 2 symmetric alignment holes (board + MDF spoilboard).
+   */
+  function generateAlignmentHoles(pins, opts) {
+    if (!pins || pins.length < 2) return null;
+    const safeZ = Math.max(2, Number(opts.penUp) || 3);
+    const depth = Math.max(0.5, Number(opts.pinDepth) || 5);
+    const peck = Math.max(0.2, Number(opts.pinPeck) || 1.5);
+    const feed = Math.max(10, Number(opts.pinFeed) || 120);
+    const spindleOn = !!opts.spindleOn;
+    const spindleS = Math.max(0, Number(opts.spindleS) || 1000);
+
+    const lines = [];
+    const meta = [];
+    const segments = [];
+    const push = (cmd, segIdx = -1) => { lines.push(cmd); meta.push(segIdx); };
+
+    push('; CNC Plotter Studio — 2-Layer PCB Alignment Holes (Peck Drilling)');
+    push('; Copyright (c) 2026 Eng. Seif Hussein Abd-Elmoaty Alshabory — All Rights Reserved');
+    push('G21 ; millimeters');
+    push('G90 ; absolute positioning');
+    push(`G0 Z${fmt(safeZ)}`);
+    if (spindleOn) {
+      push(`M3 S${Math.round(spindleS)}`);
+      push('G4 P1.5');
+    }
+
+    let cx = 0, cy = 0, travelLen = 0;
+    for (let i = 0; i < pins.length; i++) {
+      const p = pins[i];
+      push(`; ${p.label} at X${fmt(p.x)} Y${fmt(p.y)}`);
+      const segIdx = segments.length;
+      segments.push({ type: 'travel', x1: cx, y1: cy, x2: p.x, y2: p.y });
+      travelLen += Math.hypot(p.x - cx, p.y - cy);
+      push(`G0 X${fmt(p.x)} Y${fmt(p.y)}`, segIdx);
+      cx = p.x; cy = p.y;
+
+      // Add small marker circle in preview segments so holes are visible
+      const r = 1.5;
+      for (let a = 0; a < 12; a++) {
+        const a0 = (a / 12) * Math.PI * 2, a1 = ((a + 1) / 12) * Math.PI * 2;
+        segments.push({
+          type: 'draw',
+          x1: p.x + r * Math.cos(a0), y1: p.y + r * Math.sin(a0),
+          x2: p.x + r * Math.cos(a1), y2: p.y + r * Math.sin(a1)
+        });
+      }
+
+      // Peck drill cycle
+      for (let z = peck; z < depth + 1e-4; z += peck) {
+        const curZ = Math.min(depth, z);
+        push(`G1 Z-${fmt(curZ)} F${Math.round(feed)}`, segments.length - 1);
+        push(`G0 Z${fmt(safeZ)}`);
+        if (curZ >= depth) break;
+      }
+    }
+
+    if (spindleOn) push('M5');
+    push(`G0 Z${fmt(safeZ)}`);
+    push('G0 X0 Y0');
+    push('M2');
+
+    const xs = pins.map(p => p.x), ys = pins.map(p => p.y);
+    const bounds = {
+      minX: Math.min(...xs) - 2, minY: Math.min(...ys) - 2,
+      maxX: Math.max(...xs) + 2, maxY: Math.max(...ys) + 2,
+      w: Math.max(...xs) - Math.min(...xs) + 4,
+      h: Math.max(...ys) - Math.min(...ys) + 4
+    };
+    const estSeconds = (travelLen / 1500) * 60 + pins.length * Math.ceil(depth / peck) * ((depth / feed) * 60 + 1);
+
+    return {
+      lines,
+      meta,
+      segments,
+      text: lines.join('\n'),
+      stats: { paths: pins.length, drawLen: 0, travelLen, totalLen: travelLen, estSeconds, bounds }
+    };
+  }
+
+  return { layoutPaths, generate, parseGcode, toSVG, sampleHeightMap, applyHeightMap, computeAlignmentPins, generateAlignmentHoles };
 })();

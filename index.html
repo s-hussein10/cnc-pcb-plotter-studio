@@ -284,6 +284,46 @@
         </div>
       </div>
 
+      <!-- PCB Layer Mode (1-Layer / 2-Layer) & Interactive Guide -->
+      <div class="pcb-mode-bar" id="pcbModeBar">
+        <div class="pcb-mode-top">
+          <div class="tabs pcb-tabs" id="pcbModeTabs">
+            <button class="tab active" data-pcbmode="1layer" data-i18n="mode1L">1-Layer PCB</button>
+            <button class="tab" data-pcbmode="2layer" data-i18n="mode2L">2-Layer PCB (Double-Sided)</button>
+          </div>
+          <button class="btn xs ghost" id="btnToggleGuide">📘 <span data-i18n="guideToggle">Workflow Guide</span></button>
+        </div>
+
+        <!-- 2-Layer controls (visible only in 2-Layer mode) -->
+        <div class="pcb-2l-box hidden" id="pcb2LBox">
+          <div class="pcb-2l-sides">
+            <button class="btn xs" id="btnSidePins" data-i18n="sidePins">1. Alignment Holes</button>
+            <button class="btn xs primary" id="btnSideTop" data-i18n="sideTop">2. Top Layer</button>
+            <button class="btn xs" id="btnSideBottom" data-i18n="sideBottom">3. Bottom Layer (Mirrored)</button>
+            <span class="mono muted pin-coords" id="pinCoords">Pins: —</span>
+          </div>
+          <div class="pcb-2l-params">
+            <label class="field"><span data-i18n="flipAxis">Flip Axis</span>
+              <select id="flipAxis">
+                <option value="x" data-i18n="flipAxisX">Left ↔ Right (Mirror X)</option>
+                <option value="y" data-i18n="flipAxisY">Top ↕ Bottom (Mirror Y)</option>
+              </select>
+            </label>
+            <label class="field"><span data-i18n="pinMargin">Pin Margin (mm)</span><input type="number" id="pinMargin" value="5" min="1" step="0.5"></label>
+            <label class="field"><span data-i18n="pinDepth">Hole Depth (mm)</span><input type="number" id="pinDepth" value="5" min="1" step="0.5"></label>
+            <label class="field"><span data-i18n="pinPeck">Peck Step (mm)</span><input type="number" id="pinPeck" value="1.5" min="0.2" step="0.1"></label>
+            <label class="field"><span data-i18n="pinFeed">Drill Feed (mm/min)</span><input type="number" id="pinFeed" value="120" min="10" step="10"></label>
+            <button class="btn warn xs" id="btnGenPins" data-i18n="genPins">Generate Pins G-Code</button>
+          </div>
+        </div>
+
+        <!-- Built-in Step-by-Step Guide -->
+        <div class="pcb-guide" id="pcbGuide">
+          <div class="guide-title" id="guideTitle"></div>
+          <ol class="guide-list" id="guideList"></ol>
+        </div>
+      </div>
+
       <label class="dropzone" id="dropZone">
         <div class="dz-icon">⤒</div>
         <div class="dz-text">

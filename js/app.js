@@ -22,7 +22,12 @@
     cmdHistory: [],
     cmdHistIdx: -1,
     heightMap: null,      // { minX, minY, maxX, maxY, cols, rows, grid }
-    probing: false
+    probing: false,
+    pcbMode: '1layer',    // '1layer' | '2layer'
+    pcbSide: 'top',       // 'pins' | 'top' | 'bottom'
+    layers: { top: null, bottom: null },
+    boardBounds: null,
+    alignmentPins: null
   };
 
   // Persistent user settings
@@ -39,7 +44,8 @@
     targetWidth: 50, drawFeed: 1200, hatchSpacing: 0.4, passes: 1,
     offsetX: 0, offsetY: 0, flipY: true, mirrorX: false, optimize: true,
     probeDepth: 15, probeFeed: 40, probePlate: 0, probeRetract: 2,
-    hmapCols: 4, hmapRows: 4, applyHmap: true
+    hmapCols: 4, hmapRows: 4, applyHmap: true,
+    pcbMode: '1layer', flipAxis: 'x', pinMargin: 5, pinDepth: 5, pinPeck: 1.5, pinFeed: 120, showGuide: true
   };
   let cfg = { ...defaultCfg };
 
@@ -89,6 +95,12 @@
     setVal('hmapCols', cfg.hmapCols);
     setVal('hmapRows', cfg.hmapRows);
     setChk('applyHmap', cfg.applyHmap);
+    setVal('flipAxis', cfg.flipAxis);
+    setVal('pinMargin', cfg.pinMargin);
+    setVal('pinDepth', cfg.pinDepth);
+    setVal('pinPeck', cfg.pinPeck);
+    setVal('pinFeed', cfg.pinFeed);
+    state.pcbMode = cfg.pcbMode || '1layer';
     $('thrVal').textContent = cfg.threshold;
     $('smoothVal').textContent = Number(cfg.smoothing).toFixed(1);
     $('jogFeedLabel').textContent = 'F' + cfg.jogXYFeed;
@@ -134,6 +146,12 @@
     cfg.hmapCols = Math.max(2, Math.min(12, Math.round(Number($('hmapCols').value) || 4)));
     cfg.hmapRows = Math.max(2, Math.min(12, Math.round(Number($('hmapRows').value) || 4)));
     cfg.applyHmap = $('applyHmap').checked;
+    cfg.pcbMode = state.pcbMode;
+    cfg.flipAxis = $('flipAxis').value || 'x';
+    cfg.pinMargin = Number($('pinMargin').value) || 5;
+    cfg.pinDepth = Number($('pinDepth').value) || 5;
+    cfg.pinPeck = Number($('pinPeck').value) || 1.5;
+    cfg.pinFeed = Number($('pinFeed').value) || 120;
 
     localStorage.setItem(STORE_KEY, JSON.stringify(cfg));
     $('jogFeedLabel').textContent = 'F' + cfg.jogXYFeed;
@@ -280,6 +298,7 @@
 
   function handleFile(file) {
     if (!file) return;
+    if (state.pcbSide === 'pins') { state.pcbSide = 'top'; updateSideButtons(); }
     const name = file.name;
     const ext = name.split('.').pop().toLowerCase();
     state.fileName = name;
@@ -341,8 +360,93 @@
     }
   }
 
+  function renderPcbGuide() {
+    const is2L = state.pcbMode === '2layer';
+    $('pcb2LBox').classList.toggle('hidden', !is2L);
+    $('pcbModeTabs').querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.pcbmode === state.pcbMode));
+    $('pcbGuide').classList.toggle('hidden', !cfg.showGuide);
+    $('guideTitle').textContent = is2L ? t('guide2Title') : t('guide1Title');
+    const steps = is2L ? t('guide2Steps') : t('guide1Steps');
+    const list = $('guideList');
+    list.innerHTML = '';
+    if (Array.isArray(steps)) {
+      steps.forEach(txt => {
+        const li = document.createElement('li');
+        li.textContent = txt;
+        list.appendChild(li);
+      });
+    }
+    updateSideButtons();
+    updateAlignmentPins();
+  }
+
+  function updateSideButtons() {
+    const map = { pins: 'btnSidePins', top: 'btnSideTop', bottom: 'btnSideBottom' };
+    Object.entries(map).forEach(([side, id]) => {
+      const btn = $(id);
+      if (btn) btn.classList.toggle('primary', state.pcbSide === side);
+    });
+  }
+
+  function updateAlignmentPins() {
+    if (state.pcbMode !== '2layer') {
+      state.alignmentPins = null;
+      $('pinCoords').textContent = 'Pins: —';
+      if (preview) { preview.alignmentPins = null; preview.draw(); }
+      return;
+    }
+    const b = state.boardBounds || (state.job && state.job.stats.bounds);
+    if (!b) {
+      state.alignmentPins = null;
+      $('pinCoords').textContent = 'Pins: —';
+      if (preview) { preview.alignmentPins = null; preview.draw(); }
+      return;
+    }
+    const pins = CPS.gcode.computeAlignmentPins(b, cfg.flipAxis, cfg.pinMargin);
+    state.alignmentPins = pins;
+    $('pinCoords').textContent = `P1(${pins[0].x.toFixed(1)}, ${pins[0].y.toFixed(1)}) · P2(${pins[1].x.toFixed(1)}, ${pins[1].y.toFixed(1)})`;
+    if (preview) { preview.alignmentPins = pins; preview.draw(); }
+  }
+
+  function snapshotCurrentLayer() {
+    if (!state.sourceType) return null;
+    return {
+      sourceType: state.sourceType,
+      fileName: state.fileName,
+      raster: state.raster,
+      svgData: state.svgData,
+      rawGcode: state.rawGcode,
+      thumbHtml: $('thumb').innerHTML,
+      thumbClass: $('thumb').className
+    };
+  }
+
+  function restoreLayer(layer) {
+    if (!layer) return false;
+    state.sourceType = layer.sourceType;
+    state.fileName = layer.fileName;
+    state.raster = layer.raster;
+    state.svgData = layer.svgData;
+    state.rawGcode = layer.rawGcode;
+    $('thumb').className = layer.thumbClass;
+    $('thumb').innerHTML = layer.thumbHtml;
+    $('traceRow').classList.toggle('disabled', layer.sourceType === 'gcode');
+    return true;
+  }
+
   function rebuild() {
     saveCfg();
+    if (state.pcbMode === '2layer' && state.pcbSide === 'pins') {
+      if (!state.alignmentPins) updateAlignmentPins();
+      if (!state.alignmentPins) return;
+      const pinJob = CPS.gcode.generateAlignmentHoles(state.alignmentPins, cfg);
+      state.job = pinJob;
+      updateStats(pinJob);
+      preview.alignmentPins = state.alignmentPins;
+      preview.setData(pinJob.segments, pinJob.stats.bounds);
+      $('emptyHint').classList.add('hidden');
+      return;
+    }
     if (!state.sourceType) return;
 
     if (state.sourceType === 'gcode') {
@@ -352,7 +456,12 @@
       }
       state.job = parsed;
       state.mmPaths = [];
+      if (state.pcbSide !== 'pins' && parsed.stats.bounds) state.boardBounds = parsed.stats.bounds;
+      if (state.pcbMode === '2layer' && (state.pcbSide === 'top' || state.pcbSide === 'bottom')) {
+        state.layers[state.pcbSide] = snapshotCurrentLayer();
+      }
       updateStats(parsed);
+      updateAlignmentPins();
       preview.setData(parsed.segments, parsed.stats.bounds);
       $('emptyHint').classList.add('hidden');
       return;
@@ -400,7 +509,12 @@
       job = CPS.gcode.applyHeightMap(job, state.heightMap, Math.max(cfg.penDown + 0.05, 0.05), 2.0);
     }
     state.job = job;
+    if (state.pcbSide !== 'pins' && job.stats.bounds) state.boardBounds = job.stats.bounds;
+    if (state.pcbMode === '2layer' && (state.pcbSide === 'top' || state.pcbSide === 'bottom')) {
+      state.layers[state.pcbSide] = snapshotCurrentLayer();
+    }
     updateStats(job, laid.width, laid.height);
+    updateAlignmentPins();
     preview.setData(job.segments, job.stats.bounds);
     $('emptyHint').classList.add('hidden');
   }
@@ -470,6 +584,59 @@
       updateConnUI();
       updatePenLabel();
       updateCalCalc();
+      renderPcbGuide();
+    });
+
+    // PCB 1-Layer / 2-Layer Mode & Guide
+    renderPcbGuide();
+    $('pcbModeTabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('.tab');
+      if (!btn) return;
+      state.pcbMode = btn.dataset.pcbmode;
+      if (state.pcbMode === '1layer') state.pcbSide = 'top';
+      saveCfg();
+      renderPcbGuide();
+      rebuild();
+    });
+    $('btnToggleGuide').addEventListener('click', () => {
+      cfg.showGuide = !cfg.showGuide;
+      saveCfg();
+      renderPcbGuide();
+    });
+
+    const switchSide = (side) => {
+      if (side === 'pins') {
+        if (!state.boardBounds && !(state.job && state.job.stats.bounds)) {
+          return toast(t('needBoardForPins'), 'warn');
+        }
+        state.pcbSide = 'pins';
+        updateSideButtons();
+        updateAlignmentPins();
+        rebuild();
+        toast(t('pinsReady'), 'ok');
+        return;
+      }
+      if (state.pcbSide === 'top' || state.pcbSide === 'bottom') {
+        state.layers[state.pcbSide] = snapshotCurrentLayer();
+      }
+      state.pcbSide = side;
+      updateSideButtons();
+      // Auto-configure mirror for Bottom vs Top
+      if (cfg.flipAxis === 'x') {
+        $('mirrorX').checked = (side === 'bottom');
+      } else {
+        $('flipY').checked = (side !== 'bottom');
+      }
+      if (state.layers[side]) restoreLayer(state.layers[side]);
+      toast(side === 'top' ? t('switchedTop') : t('switchedBottom'), 'info');
+      rebuild();
+    };
+    $('btnSidePins').addEventListener('click', () => switchSide('pins'));
+    $('btnSideTop').addEventListener('click', () => switchSide('top'));
+    $('btnSideBottom').addEventListener('click', () => switchSide('bottom'));
+    $('btnGenPins').addEventListener('click', () => switchSide('pins'));
+    ['flipAxis', 'pinMargin', 'pinDepth', 'pinPeck', 'pinFeed'].forEach(id => {
+      $(id).addEventListener('change', () => { saveCfg(); updateAlignmentPins(); if (state.pcbSide === 'pins') rebuild(); });
     });
 
     // Top bar

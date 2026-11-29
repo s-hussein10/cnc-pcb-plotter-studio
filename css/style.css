@@ -197,6 +197,27 @@ input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;margin:0}
 .quick{margin-top:8px;direction:ltr}
 
 /* ---------- workspace ---------- */
+.pcb-mode-bar{
+  margin-bottom:12px;padding:10px;border-radius:10px;
+  background:var(--bg2);border:1px solid var(--line);
+}
+.pcb-mode-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.pcb-tabs{max-width:380px;flex:1}
+.pcb-2l-box{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.pcb-2l-sides{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pin-coords{margin-inline-start:auto;font-size:11.5px;color:#FACC15}
+.pcb-2l-params{display:grid;grid-template-columns:1.4fr repeat(4,1fr) auto;gap:8px;align-items:end;margin-top:10px}
+.pcb-guide{
+  margin-top:10px;padding:10px 12px;border-radius:9px;
+  background:rgba(0,220,130,.06);border:1px solid rgba(0,220,130,.28);font-size:12px;
+}
+.pcb-guide .guide-title{font-weight:700;color:var(--accent);margin-bottom:6px;font-size:12.5px}
+.pcb-guide .guide-list{margin:0;padding-inline-start:18px;display:flex;flex-direction:column;gap:4px;color:var(--text)}
+.pcb-guide .guide-list li b{color:#FACC15}
+@media (max-width:1200px){
+  .pcb-2l-params{grid-template-columns:repeat(3,1fr)}
+}
+
 .dropzone{
   display:flex;align-items:center;gap:14px;padding:14px;border:1.5px dashed var(--line2);border-radius:10px;cursor:pointer;
   background:rgba(18,24,22,.6);transition:.15s;
