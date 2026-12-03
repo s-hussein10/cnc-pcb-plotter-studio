@@ -49,6 +49,7 @@ CPS.GRBL = class GRBL {
     this.onError = () => {};
     this.onAlarm = () => {};
     this.onProbe = () => {};
+    this.onToolChange = () => {};
 
     this.serial.onLine = (line) => this._handleLine(line);
     this.serial.onDisconnect = (unexpected) => this._handleDisconnect(unexpected);
@@ -279,25 +280,39 @@ CPS.GRBL = class GRBL {
     if (!this.connected || this.job.active) return false;
     const filtered = [];
     const filteredMeta = [];
+    const rawComments = [];
     for (let i = 0; i < lines.length; i++) {
-      const s = lines[i].replace(/;.*$/, '').replace(/\(.*?\)/g, '').trim();
+      const orig = lines[i];
+      const commentMatch = /(?:;|\()(.*?)(?:\)|$)/.exec(orig);
+      const comment = commentMatch ? commentMatch[1].trim() : '';
+      const s = orig.replace(/;.*$/, '').replace(/\(.*?\)/g, '').trim();
       if (s.length) {
         filtered.push(s);
         filteredMeta.push(meta[i] || null);
+        rawComments.push(comment);
       }
     }
     if (!filtered.length) return false;
     this.job = {
       active: true,
       paused: false,
+      waitingToolChange: false,
       lines: filtered,
       meta: filteredMeta,
+      comments: rawComments,
       nextIdx: 0,
       doneCount: 0,
       startTime: Date.now()
     };
     this._pump();
     return true;
+  }
+
+  resumeAfterToolChange() {
+    if (!this.job.active || !this.job.waitingToolChange) return;
+    this.job.waitingToolChange = false;
+    this.job.paused = false;
+    this._pump();
   }
 
   pauseJob() {
@@ -340,9 +355,22 @@ CPS.GRBL = class GRBL {
       this._sendImmediate(next.line, false, -1, false, next.onOk, next.onErr);
     }
 
-    if (this.job.active && !this.job.paused) {
+    if (this.job.active && !this.job.paused && !this.job.waitingToolChange) {
       while (this.job.nextIdx < this.job.lines.length) {
         const next = this.job.lines[this.job.nextIdx];
+        // Intercept M6 / M06 tool change (GRBL doesn't execute M6 natively)
+        if (/\bM0?6\b/i.test(next)) {
+          // Wait until in-flight commands finish draining before prompting tool change
+          if (this._inFlight.length > 0) break;
+          const idx = this.job.nextIdx++;
+          this.job.doneCount++;
+          this.job.waitingToolChange = true;
+          this.job.paused = true;
+          const info = (this.job.comments && this.job.comments[idx]) || next;
+          this.onLog('info', `[TOOL CHANGE] ${info}`);
+          this.onToolChange({ cmd: next, info, lineIdx: idx });
+          break;
+        }
         const len = next.length + 1;
         if (this._inFlightBytes + len > this.RX_BUFFER_SIZE) break;
         const idx = this.job.nextIdx++;

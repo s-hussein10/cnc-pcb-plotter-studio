@@ -284,14 +284,34 @@
         </div>
       </div>
 
-      <!-- PCB Layer Mode (1-Layer / 2-Layer) & Interactive Guide -->
+      <!-- PCB Layer Mode (1-Layer / 2-Layer), Presets, 4-Stage Pipeline & Guide -->
       <div class="pcb-mode-bar" id="pcbModeBar">
         <div class="pcb-mode-top">
           <div class="tabs pcb-tabs" id="pcbModeTabs">
             <button class="tab active" data-pcbmode="1layer" data-i18n="mode1L">1-Layer PCB</button>
             <button class="tab" data-pcbmode="2layer" data-i18n="mode2L">2-Layer PCB (Double-Sided)</button>
           </div>
-          <button class="btn xs ghost" id="btnToggleGuide">📘 <span data-i18n="guideToggle">Workflow Guide</span></button>
+          <div class="row-inline preset-wrap">
+            <span class="muted" style="font-size:11.5px" data-i18n="presetLabel">Preset:</span>
+            <select id="pcbPreset" class="sel-sm">
+              <option value="custom" data-i18n="prCustom">Custom</option>
+              <option value="pen" data-i18n="prPen">Pen Plotter (Marker)</option>
+              <option value="copper" data-i18n="prCopper">PCB Copper Milling (V-Bit 0.1mm)</option>
+              <option value="mask" data-i18n="prMask">UV Solder Mask Clearing</option>
+              <option value="drill" data-i18n="prDrill">PCB Drilling (0.8–1.0mm / .drl)</option>
+              <option value="cutout" data-i18n="prCutout">Board Cutout (1.5mm · 4 passes)</option>
+            </select>
+            <button class="btn xs ghost" id="btnToggleGuide">📘 <span data-i18n="guideToggle">Workflow Guide</span></button>
+          </div>
+        </div>
+
+        <!-- 4-Stage PCB Production Pipeline (Wegstr-style) -->
+        <div class="stage-bar" id="stageBar">
+          <span class="muted" style="font-size:11.5px" data-i18n="stageLabel">PCB Stage:</span>
+          <button class="stage-pill active" data-stage="copper" data-i18n="stCopper">1. Copper Isolation</button>
+          <button class="stage-pill" data-stage="mask" data-i18n="stMask">2. Solder Mask</button>
+          <button class="stage-pill" data-stage="drill" data-i18n="stDrill">3. Drilling (.drl)</button>
+          <button class="stage-pill" data-stage="cutout" data-i18n="stCutout">4. Board Cutout</button>
         </div>
 
         <!-- 2-Layer controls (visible only in 2-Layer mode) -->
@@ -328,10 +348,10 @@
         <div class="dz-icon">⤒</div>
         <div class="dz-text">
           <b data-i18n="dropMain">Drop a drawing file here or click to browse</b>
-          <small data-i18n="dropSub">Supports .svg, .gcode / .nc, and images (.png / .jpg / .webp)</small>
+          <small data-i18n="dropSub">Supports .svg, .gcode / .nc, Excellon drills (.drl / .xln), and images (.png / .jpg / .webp)</small>
         </div>
         <span class="btn xs" data-i18n="browse">Browse File</span>
-        <input type="file" id="fileInput" accept=".svg,.gcode,.nc,.ngc,.tap,.gc,.cnc,.txt,image/*" hidden>
+        <input type="file" id="fileInput" accept=".svg,.gcode,.nc,.ngc,.tap,.gc,.cnc,.drl,.xln,.txt,image/*" hidden>
       </label>
 
       <div class="trace-row" id="traceRow">
@@ -418,6 +438,28 @@
   <span>© 2026 <b>Eng. Seif Hussein Abd-Elmoaty Alshabory</b> · Mechatronics Engineering (Automotive Embedded Systems)</span>
   <span class="muted">CNC Plotter Studio · All Rights Reserved</span>
 </footer>
+
+<!-- Smart Tool-Change Modal (M6) -->
+<div class="modal-backdrop hidden" id="toolChangeModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>🔧 <span data-i18n="tcTitle">Tool Change Required (M6)</span></h3>
+      <span class="state-badge Hold">PAUSED</span>
+    </div>
+    <div class="note ok mono" id="tcInfo">T1</div>
+    <ol class="guide-list" style="margin:12px 0">
+      <li data-i18n="tcStep1">Spindle is stopped and Z lifted. Swap to the requested bit safely.</li>
+      <li data-i18n="tcStep2">Attach probe clips (GND → Bit, A5 → Copper PCB) and click "Auto Z-Probe" to re-zero the new bit length.</li>
+      <li data-i18n="tcStep3">Remove probe clips! Then click "Resume Job" to continue cutting.</li>
+    </ol>
+    <div class="grid2">
+      <button class="btn" id="btnTcLift" data-i18n="tcLift">Lift Z (+20mm)</button>
+      <button class="btn warn" id="btnTcProbe" data-i18n="tcProbe">Auto Z-Probe (G38.2)</button>
+      <button class="btn primary big" id="btnTcResume" data-i18n="tcResume">▶ Resume Job</button>
+      <button class="btn danger big" id="btnTcAbort" data-i18n="tcAbort">■ Abort Job</button>
+    </div>
+  </div>
+</div>
 
 <div class="toasts" id="toasts"></div>
 

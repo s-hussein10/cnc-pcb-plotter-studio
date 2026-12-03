@@ -8,11 +8,12 @@
 
   // Current loaded source & generated job
   const state = {
-    sourceType: null,     // 'image' | 'svg' | 'gcode'
+    sourceType: null,     // 'image' | 'svg' | 'gcode' | 'excellon'
     fileName: '',
     raster: null,         // { w, h, gray }
     svgData: null,        // { paths, filledPolys }
     rawGcode: '',
+    rawExcellon: '',
     mmPaths: [],
     mmWidth: 0,
     mmHeight: 0,
@@ -25,9 +26,20 @@
     probing: false,
     pcbMode: '1layer',    // '1layer' | '2layer'
     pcbSide: 'top',       // 'pins' | 'top' | 'bottom'
+    pcbStage: 'copper',   // 'copper' | 'mask' | 'drill' | 'cutout'
     layers: { top: null, bottom: null },
+    stages: { copper: null, mask: null, drill: null, cutout: null },
     boardBounds: null,
     alignmentPins: null
+  };
+
+  // Wegstr-style PCB presets
+  const PCB_PRESETS = {
+    pen:    { penMode: 'z', penUp: 2, penDown: 0,     drawFeed: 1200, plungeFeed: 400, passes: 1, spindleOn: false, applyHmap: false },
+    copper: { penMode: 'z', penUp: 2, penDown: -0.08, drawFeed: 180,  plungeFeed: 60,  passes: 1, spindleOn: true,  spindleS: 1000, applyHmap: true },
+    mask:   { penMode: 'z', penUp: 2, penDown: -0.04, drawFeed: 250,  plungeFeed: 80,  passes: 1, spindleOn: true,  spindleS: 1000, applyHmap: true },
+    drill:  { penMode: 'z', penUp: 3, penDown: -2.0,  drawFeed: 150,  plungeFeed: 80,  passes: 1, spindleOn: true,  spindleS: 1000, applyHmap: false, pinPeck: 0.8 },
+    cutout: { penMode: 'z', penUp: 3, penDown: -1.8,  drawFeed: 120,  plungeFeed: 60,  passes: 4, spindleOn: true,  spindleS: 1000, applyHmap: false }
   };
 
   // Persistent user settings
@@ -271,6 +283,7 @@
     if (preview && typeof segIdx === 'number' && segIdx >= 0) preview.setCompleted(segIdx);
   };
   grbl.onJobEnd = (reason) => {
+    $('toolChangeModal')?.classList.add('hidden');
     const map = {
       done: ['jobDone', 'ok'],
       stopped: ['jobStopped', 'warn'],
@@ -281,6 +294,17 @@
     const [k, type] = map[reason] || ['jobStopped', 'info'];
     toast(t(k), type, 4500);
     if (reason === 'done') $('progBar').style.width = '100%';
+  };
+
+  grbl.onToolChange = ({ cmd, info }) => {
+    // Stop spindle and lift Z safely for bit swap
+    if (grbl.connected) {
+      grbl.sendLine('M5');
+      grbl.sendLine('G91 G0 Z20');
+      grbl.sendLine('G90');
+    }
+    $('tcInfo').textContent = info || cmd;
+    $('toolChangeModal').classList.remove('hidden');
   };
 
   function requireConnected() {
@@ -325,15 +349,40 @@
         }
       };
       reader.readAsText(file);
-    } else if (['gcode', 'nc', 'ngc', 'tap', 'gc', 'cnc', 'txt'].includes(ext)) {
+    } else if (['drl', 'xln'].includes(ext)) {
       const reader = new FileReader();
       reader.onload = () => {
-        state.sourceType = 'gcode';
-        state.rawGcode = reader.result;
+        state.sourceType = 'excellon';
+        state.rawExcellon = reader.result;
+        state.rawGcode = '';
         state.raster = null;
         state.svgData = null;
         $('thumb').className = 'thumb code';
-        $('thumb').textContent = 'G-CODE';
+        $('thumb').textContent = 'DRILL';
+        $('traceRow').classList.add('disabled');
+        rebuild();
+      };
+      reader.readAsText(file);
+    } else if (['gcode', 'nc', 'ngc', 'tap', 'gc', 'cnc', 'txt'].includes(ext)) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const txt = reader.result;
+        // Auto-detect Excellon drill files saved with .txt extension
+        if (ext === 'txt' && (/^\s*M48\b/m.test(txt) || /^\s*T0*1C\d/m.test(txt))) {
+          state.sourceType = 'excellon';
+          state.rawExcellon = txt;
+          state.rawGcode = '';
+          $('thumb').className = 'thumb code';
+          $('thumb').textContent = 'DRILL';
+        } else {
+          state.sourceType = 'gcode';
+          state.rawGcode = txt;
+          state.rawExcellon = '';
+          $('thumb').className = 'thumb code';
+          $('thumb').textContent = 'G-CODE';
+        }
+        state.raster = null;
+        state.svgData = null;
         $('traceRow').classList.add('disabled');
         rebuild();
       };
@@ -416,6 +465,7 @@
       raster: state.raster,
       svgData: state.svgData,
       rawGcode: state.rawGcode,
+      rawExcellon: state.rawExcellon,
       thumbHtml: $('thumb').innerHTML,
       thumbClass: $('thumb').className
     };
@@ -428,10 +478,42 @@
     state.raster = layer.raster;
     state.svgData = layer.svgData;
     state.rawGcode = layer.rawGcode;
+    state.rawExcellon = layer.rawExcellon || '';
     $('thumb').className = layer.thumbClass;
     $('thumb').innerHTML = layer.thumbHtml;
-    $('traceRow').classList.toggle('disabled', layer.sourceType === 'gcode');
+    $('traceRow').classList.toggle('disabled', layer.sourceType === 'gcode' || layer.sourceType === 'excellon');
     return true;
+  }
+
+  function updateStagePills() {
+    $('stageBar').querySelectorAll('.stage-pill').forEach(btn => {
+      const st = btn.dataset.stage;
+      btn.classList.toggle('active', st === state.pcbStage);
+      btn.classList.toggle('has-file', !!state.stages[st]);
+    });
+  }
+
+  function applyPreset(key, silent = false) {
+    const p = PCB_PRESETS[key];
+    if (!p) return;
+    $('pcbPreset').value = key;
+    if (p.penMode !== undefined) $('penMode').value = p.penMode;
+    if (p.penUp !== undefined) $('penUp').value = p.penUp;
+    if (p.penDown !== undefined) $('penDown').value = p.penDown;
+    if (p.drawFeed !== undefined) $('drawFeed').value = p.drawFeed;
+    if (p.plungeFeed !== undefined) $('plungeFeed').value = p.plungeFeed;
+    if (p.passes !== undefined) $('passes').value = p.passes;
+    if (p.spindleOn !== undefined) $('spindleOn').checked = p.spindleOn;
+    if (p.spindleS !== undefined) $('spindleS').value = p.spindleS;
+    if (p.applyHmap !== undefined) $('applyHmap').checked = p.applyHmap;
+    if (p.pinPeck !== undefined) $('pinPeck').value = p.pinPeck;
+    updatePenModeUI();
+    saveCfg();
+    rebuild();
+    if (!silent) {
+      const opt = $('pcbPreset').selectedOptions[0];
+      toast(t('presetApplied', { name: opt ? opt.textContent : key }), 'ok');
+    }
   }
 
   function rebuild() {
@@ -449,6 +531,24 @@
     }
     if (!state.sourceType) return;
 
+    if (state.sourceType === 'excellon') {
+      try {
+        let parsed = CPS.gcode.parseExcellon(state.rawExcellon, cfg);
+        state.job = parsed;
+        state.mmPaths = [];
+        if (state.pcbSide !== 'pins' && parsed.stats.bounds) state.boardBounds = parsed.stats.bounds;
+        state.stages[state.pcbStage] = snapshotCurrentLayer();
+        updateStagePills();
+        updateStats(parsed);
+        updateAlignmentPins();
+        preview.setData(parsed.segments, parsed.stats.bounds);
+        $('emptyHint').classList.add('hidden');
+      } catch (err) {
+        toast(t('loadError', { e: err.message }), 'error');
+      }
+      return;
+    }
+
     if (state.sourceType === 'gcode') {
       let parsed = CPS.gcode.parseGcode(state.rawGcode, Math.max(cfg.penDown + 0.05, 0.05));
       if (state.heightMap && cfg.applyHmap) {
@@ -460,6 +560,8 @@
       if (state.pcbMode === '2layer' && (state.pcbSide === 'top' || state.pcbSide === 'bottom')) {
         state.layers[state.pcbSide] = snapshotCurrentLayer();
       }
+      state.stages[state.pcbStage] = snapshotCurrentLayer();
+      updateStagePills();
       updateStats(parsed);
       updateAlignmentPins();
       preview.setData(parsed.segments, parsed.stats.bounds);
@@ -513,6 +615,8 @@
     if (state.pcbMode === '2layer' && (state.pcbSide === 'top' || state.pcbSide === 'bottom')) {
       state.layers[state.pcbSide] = snapshotCurrentLayer();
     }
+    state.stages[state.pcbStage] = snapshotCurrentLayer();
+    updateStagePills();
     updateStats(job, laid.width, laid.height);
     updateAlignmentPins();
     preview.setData(job.segments, job.stats.bounds);
@@ -637,6 +741,64 @@
     $('btnGenPins').addEventListener('click', () => switchSide('pins'));
     ['flipAxis', 'pinMargin', 'pinDepth', 'pinPeck', 'pinFeed'].forEach(id => {
       $(id).addEventListener('change', () => { saveCfg(); updateAlignmentPins(); if (state.pcbSide === 'pins') rebuild(); });
+    });
+
+    // Wegstr-style PCB Presets & 4-Stage Pipeline
+    $('pcbPreset').addEventListener('change', () => {
+      const k = $('pcbPreset').value;
+      if (k !== 'custom') applyPreset(k);
+    });
+    $('stageBar').addEventListener('click', (e) => {
+      const btn = e.target.closest('.stage-pill');
+      if (!btn) return;
+      const nextStage = btn.dataset.stage;
+      if (state.sourceType && state.pcbSide !== 'pins') {
+        state.stages[state.pcbStage] = snapshotCurrentLayer();
+      }
+      state.pcbStage = nextStage;
+      if (state.pcbSide === 'pins') { state.pcbSide = 'top'; updateSideButtons(); }
+      if (state.stages[nextStage]) {
+        restoreLayer(state.stages[nextStage]);
+      }
+      updateStagePills();
+      applyPreset(nextStage, true);
+      toast(t('stageSwitched', { name: btn.textContent }), 'info');
+    });
+
+    // Smart Tool-Change Modal (M6)
+    $('btnTcLift').addEventListener('click', () => {
+      if (!requireConnected()) return;
+      grbl.sendLine('G91 G0 Z20');
+      grbl.sendLine('G90');
+    });
+    $('btnTcProbe').addEventListener('click', async () => {
+      if (!requireConnected()) return;
+      if (state.probing) return;
+      saveCfg();
+      state.probing = true;
+      $('btnTcProbe').disabled = true;
+      toast(t('probing'), 'info');
+      try {
+        const res = await grbl.probeZ(cfg.probeDepth, cfg.probeFeed);
+        const plate = Number(cfg.probePlate) || 0;
+        const retract = Math.max(0.5, Number(cfg.probeRetract) || 2);
+        await grbl.sendCommand(`G10 L20 P1 Z${plate.toFixed(3)}`);
+        await grbl.sendCommand(`G90 G0 Z${(plate + retract).toFixed(3)}`);
+        toast(t('probeOk', { z: res.wpos.z.toFixed(3) }), 'ok', 5000);
+      } catch (err) {
+        toast(t('probeFail', { e: err.message || err }), 'error', 5000);
+      } finally {
+        state.probing = false;
+        $('btnTcProbe').disabled = false;
+      }
+    });
+    $('btnTcResume').addEventListener('click', () => {
+      $('toolChangeModal').classList.add('hidden');
+      grbl.resumeAfterToolChange();
+    });
+    $('btnTcAbort').addEventListener('click', () => {
+      $('toolChangeModal').classList.add('hidden');
+      grbl.stopJob();
     });
 
     // Top bar

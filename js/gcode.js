@@ -79,12 +79,12 @@ CPS.gcode = (function () {
       }
     };
 
-    const emitPenDown = () => {
+    const emitPenDown = (targetZ = penDown) => {
       if (penMode === 'servo') {
         push(`M3 S${Math.round(servoDown)}`);
         if (servoDelay > 0) push(`G4 P${fmt(servoDelay)}`);
       } else {
-        push(`G1 Z${fmt(penDown)} F${Math.round(plungeFeed)}`);
+        push(`G1 Z${fmt(targetZ)} F${Math.round(plungeFeed)}`);
       }
     };
 
@@ -103,7 +103,11 @@ CPS.gcode = (function () {
     let drawLen = 0, travelLen = 0, penLifts = 0;
 
     for (let pass = 0; pass < passes; pass++) {
-      if (passes > 1) push(`; Pass ${pass + 1} / ${passes}`);
+      // Progressive Z-stepping when milling below Z=0 with multiple passes
+      const passZ = (penMode === 'z' && penDown < 0 && passes > 1)
+        ? (penDown * (pass + 1) / passes)
+        : penDown;
+      if (passes > 1) push(`; Pass ${pass + 1} / ${passes} (Z=${fmt(passZ)})`);
       for (const p of paths) {
         if (p.length < 2) continue;
         const [sx, sy] = p[0];
@@ -115,7 +119,7 @@ CPS.gcode = (function () {
           push(`G0 X${fmt(sx)} Y${fmt(sy)}`, segIdx);
           cx = sx; cy = sy;
         }
-        emitPenDown();
+        emitPenDown(passZ);
         penLifts++;
         let firstMove = true;
         for (let i = 1; i < p.length; i++) {
@@ -500,5 +504,170 @@ CPS.gcode = (function () {
     };
   }
 
-  return { layoutPaths, generate, parseGcode, toSVG, sampleHeightMap, applyHeightMap, computeAlignmentPins, generateAlignmentHoles };
+  /**
+   * Parse an Excellon PCB Drill file (.drl / .xln) from KiCad / EasyEDA / Altium
+   * and convert it into safe peck-drilling G-code with automatic M6 tool-change markers.
+   */
+  function parseExcellon(text, opts = {}) {
+    const rawLines = text.split(/\r?\n/);
+    let unitScale = 1; // 1 = mm (METRIC), 25.4 = inch
+    let decimals = 3;  // default trailing/implied decimal places if no decimal point
+    let isMetric = true;
+    const tools = {};  // { 'T1': 0.8, ... }
+    const holesByTool = {}; // { 'T1': [[x,y], ...] }
+    let curTool = 'T1';
+
+    for (const r of rawLines) {
+      const s = r.trim();
+      if (!s || s.startsWith(';')) continue;
+      if (/^METRIC/i.test(s)) {
+        isMetric = true; unitScale = 1;
+        if (s.includes('000.000')) decimals = 3;
+        else if (s.includes('0000.00')) decimals = 2;
+        continue;
+      }
+      if (/^INCH/i.test(s)) {
+        isMetric = false; unitScale = 25.4; decimals = 4;
+        continue;
+      }
+      // Tool definition: T01C0.800 or T1F00S00C0.0315
+      const tDef = /^T0*(\d+).*?C([-+]?\d*\.?\d+)/i.exec(s);
+      if (tDef) {
+        const key = 'T' + Number(tDef[1]);
+        tools[key] = Number(tDef[2]) * unitScale;
+        continue;
+      }
+      // Tool selection: T01 or T1
+      const tSel = /^T0*(\d+)$/i.exec(s);
+      if (tSel) {
+        curTool = 'T' + Number(tSel[1]);
+        continue;
+      }
+      // Coordinates: X...Y...
+      const xy = /^X([-+]?\d*\.?\d+)Y([-+]?\d*\.?\d+)/i.exec(s);
+      if (xy) {
+        const parseCoord = (str) => {
+          if (str.includes('.')) return parseFloat(str) * unitScale;
+          return (parseFloat(str) / Math.pow(10, decimals)) * unitScale;
+        };
+        const x = parseCoord(xy[1]);
+        const y = parseCoord(xy[2]);
+        if (!holesByTool[curTool]) holesByTool[curTool] = [];
+        holesByTool[curTool].push([x, y]);
+      }
+    }
+
+    const toolKeys = Object.keys(holesByTool).filter(k => holesByTool[k].length > 0);
+    if (!toolKeys.length) throw new Error('No drill holes found in Excellon file');
+
+    // Normalize/offset & optional mirror
+    const allPts = toolKeys.flatMap(k => holesByTool[k]);
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [x, y] of allPts) {
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+    }
+    const ox = Number(opts.offsetX) || 0;
+    const oy = Number(opts.offsetY) || 0;
+    const mirrorX = !!opts.mirrorX;
+    const safeZ = Math.max(2, Number(opts.penUp) || 3);
+    const depth = Math.max(0.5, Math.abs(Number(opts.penDown) < 0 ? Number(opts.penDown) : 2.0));
+    const peck = Math.max(0.2, Number(opts.pinPeck) || 0.8);
+    const feed = Math.max(10, Number(opts.plungeFeed) || 80);
+    const spindleOn = opts.spindleOn !== false;
+    const spindleS = Math.max(0, Number(opts.spindleS) || 1000);
+
+    const lines = [];
+    const meta = [];
+    const segments = [];
+    const push = (cmd, segIdx = -1) => { lines.push(cmd); meta.push(segIdx); };
+
+    push('; CNC Plotter Studio — PCB Excellon Drill Job');
+    push('; Copyright (c) 2026 Eng. Seif Hussein Abd-Elmoaty Alshabory — All Rights Reserved');
+    push('G21 ; millimeters');
+    push('G90 ; absolute positioning');
+    push(`G0 Z${fmt(safeZ)}`);
+
+    let cx = 0, cy = 0, travelLen = 0, totalHoles = 0;
+    let bMinX = Infinity, bMinY = Infinity, bMaxX = -Infinity, bMaxY = -Infinity;
+
+    for (let ti = 0; ti < toolKeys.length; ti++) {
+      const tk = toolKeys[ti];
+      const dia = tools[tk] ? tools[tk].toFixed(2) + ' mm' : 'Unknown';
+      const pts = holesByTool[tk].map(([x, y]) => {
+        const nx = (mirrorX ? (maxX - x) : (x - minX)) + ox;
+        const ny = (y - minY) + oy;
+        if (nx < bMinX) bMinX = nx; if (nx > bMaxX) bMaxX = nx;
+        if (ny < bMinY) bMinY = ny; if (ny > bMaxY) bMaxY = ny;
+        return [nx, ny];
+      });
+
+      // Nearest-neighbor sort for drill holes
+      const sorted = [];
+      const used = new Uint8Array(pts.length);
+      let sx = cx, sy = cy;
+      for (let k = 0; k < pts.length; k++) {
+        let best = -1, bd = Infinity;
+        for (let i = 0; i < pts.length; i++) {
+          if (used[i]) continue;
+          const d = (pts[i][0] - sx) ** 2 + (pts[i][1] - sy) ** 2;
+          if (d < bd) { bd = d; best = i; }
+        }
+        used[best] = 1;
+        sorted.push(pts[best]);
+        sx = pts[best][0]; sy = pts[best][1];
+      }
+
+      if (ti > 0 || toolKeys.length > 1) {
+        push(`M6 ${tk} ; Tool Change: ${tk} (${dia} drill — ${sorted.length} holes)`);
+      }
+      if (spindleOn) {
+        push(`M3 S${Math.round(spindleS)}`);
+        push('G4 P1');
+      }
+
+      const r = Math.max(0.35, (tools[tk] || 0.8) / 2);
+      for (const [hx, hy] of sorted) {
+        totalHoles++;
+        const segIdx = segments.length;
+        segments.push({ type: 'travel', x1: cx, y1: cy, x2: hx, y2: hy });
+        travelLen += Math.hypot(hx - cx, hy - cy);
+        push(`G0 X${fmt(hx)} Y${fmt(hy)}`, segIdx);
+        cx = hx; cy = hy;
+
+        for (let a = 0; a < 10; a++) {
+          const a0 = (a / 10) * Math.PI * 2, a1 = ((a + 1) / 10) * Math.PI * 2;
+          segments.push({
+            type: 'draw',
+            x1: hx + r * Math.cos(a0), y1: hy + r * Math.sin(a0),
+            x2: hx + r * Math.cos(a1), y2: hy + r * Math.sin(a1)
+          });
+        }
+
+        for (let z = peck; z < depth + 1e-4; z += peck) {
+          const curZ = Math.min(depth, z);
+          push(`G1 Z-${fmt(curZ)} F${Math.round(feed)}`, segments.length - 1);
+          push(`G0 Z${fmt(safeZ)}`);
+          if (curZ >= depth) break;
+        }
+      }
+      if (spindleOn) push('M5');
+    }
+
+    push(`G0 Z${fmt(safeZ)}`);
+    push('G0 X0 Y0');
+    push('M2');
+
+    const bounds = bMinX < Infinity ? { minX: bMinX, minY: bMinY, maxX: bMaxX, maxY: bMaxY, w: bMaxX - bMinX, h: bMaxY - bMinY } : null;
+    const estSeconds = (travelLen / 1500) * 60 + totalHoles * Math.ceil(depth / peck) * ((depth / feed) * 60 + 0.6);
+    return {
+      lines,
+      meta,
+      segments,
+      text: lines.join('\n'),
+      stats: { paths: totalHoles, drawLen: 0, travelLen, totalLen: travelLen, estSeconds, bounds }
+    };
+  }
+
+  return { layoutPaths, generate, parseGcode, parseExcellon, toSVG, sampleHeightMap, applyHeightMap, computeAlignmentPins, generateAlignmentHoles };
 })();
