@@ -30,7 +30,9 @@
     layers: { top: null, bottom: null },
     stages: { copper: null, mask: null, drill: null, cutout: null },
     boardBounds: null,
-    alignmentPins: null
+    alignmentPins: null,
+    batchQueue: [],       // [{ file, kind, order, stage, preset, done }]
+    batchIdx: -1
   };
 
   // Wegstr-style PCB presets
@@ -293,7 +295,20 @@
     };
     const [k, type] = map[reason] || ['jobStopped', 'info'];
     toast(t(k), type, 4500);
-    if (reason === 'done') $('progBar').style.width = '100%';
+    if (reason === 'done') {
+      $('progBar').style.width = '100%';
+      if (state.batchQueue.length && state.batchIdx >= 0 && state.batchIdx < state.batchQueue.length) {
+        state.batchQueue[state.batchIdx].done = true;
+        const nextIdx = state.batchIdx + 1;
+        if (nextIdx < state.batchQueue.length) {
+          loadBatchStep(nextIdx);
+          toast(t('batchAdvanced', { name: state.batchQueue[nextIdx].file.name }), 'ok', 6500);
+        } else {
+          renderBatchQueue();
+          toast(t('batchAllDone'), 'ok', 6000);
+        }
+      }
+    }
   };
 
   grbl.onToolChange = ({ cmd, info }) => {
@@ -318,6 +333,94 @@
   function scheduleRebuild() {
     clearTimeout(rebuildTimer);
     rebuildTimer = setTimeout(rebuild, 80);
+  }
+
+  function classifyPcbFile(file) {
+    const name = file.name.toLowerCase();
+    const ext = name.split('.').pop();
+    if (/align|pin/.test(name)) return { kind: 'pins', order: 1, stage: 'copper', preset: 'drill', side: 'top' };
+    if (/mask|solder/.test(name)) return { kind: 'mask', order: 4, stage: 'mask', preset: 'mask', side: 'top' };
+    if (['drl', 'xln'].includes(ext) || /drill|excellon|pth/.test(name)) return { kind: 'drill', order: 5, stage: 'drill', preset: 'drill', side: 'top' };
+    if (/cutout|edge|outline|profile|board/.test(name)) return { kind: 'cutout', order: 6, stage: 'cutout', preset: 'cutout', side: 'top' };
+    if (/bot|bottom|b[._-]?cu|back|mirror/.test(name)) return { kind: 'bottom', order: 3, stage: 'copper', preset: 'copper', side: 'bottom' };
+    if (/top|f[._-]?cu|front/.test(name)) return { kind: 'top', order: 2, stage: 'copper', preset: 'copper', side: 'top' };
+    return { kind: 'other', order: 9, stage: 'copper', preset: 'copper', side: 'top' };
+  }
+
+  function renderBatchQueue() {
+    const box = $('batchBox');
+    if (!state.batchQueue.length) {
+      box.classList.add('hidden');
+      return;
+    }
+    box.classList.remove('hidden');
+    $('batchTitle').textContent = t('batchTitle', { n: state.batchQueue.length });
+    const list = $('batchList');
+    list.innerHTML = '';
+    state.batchQueue.forEach((item, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'batch-item' + (idx === state.batchIdx ? ' active' : '') + (item.done ? ' done' : '');
+      const num = item.done ? '✔' : String(idx + 1);
+      btn.innerHTML = `<span class="bnum">${num}</span><span>${t('bk_' + item.kind)}</span><small>${item.file.name}</small>`;
+      btn.addEventListener('click', () => loadBatchStep(idx));
+      list.appendChild(btn);
+    });
+    const cur = state.batchQueue[state.batchIdx];
+    $('batchHint').textContent = cur ? t('bh_' + cur.kind, { i: state.batchIdx + 1 }) : '';
+    $('btnBatchNext').disabled = state.batchIdx >= state.batchQueue.length - 1;
+  }
+
+  function loadBatchStep(idx) {
+    if (idx < 0 || idx >= state.batchQueue.length) return;
+    state.batchIdx = idx;
+    const item = state.batchQueue[idx];
+    state.pcbStage = item.stage;
+    state.pcbSide = item.side;
+    updateStagePills();
+    updateSideButtons();
+    applyPreset(item.preset, true);
+    renderBatchQueue();
+    handleFile(item.file);
+  }
+
+  function handleFiles(fileList) {
+    const arr = Array.from(fileList || []);
+    if (!arr.length) return;
+    if (arr.length === 1) {
+      handleFile(arr[0]);
+      return;
+    }
+    // Filter out non-machining text files (e.g. README.txt) when dropping a whole folder
+    const valid = arr.filter(f => {
+      const n = f.name.toLowerCase();
+      const ext = n.split('.').pop();
+      if (/^readme/.test(n)) return false;
+      return ['svg', 'gcode', 'nc', 'ngc', 'tap', 'gc', 'cnc', 'drl', 'xln', 'png', 'jpg', 'jpeg', 'webp', 'bmp'].includes(ext);
+    });
+    if (!valid.length) return toast(t('unsupported'), 'error');
+
+    // Deduplicate if both 5_Drills.nc and 5_Drills.drl are dropped: keep .nc (already has M6)
+    const names = new Set(valid.map(f => f.name.toLowerCase()));
+    const dedup = valid.filter(f => {
+      const n = f.name.toLowerCase();
+      if (n.endsWith('.drl') && names.has(n.replace(/\.drl$/, '.nc'))) return false;
+      return true;
+    });
+
+    const items = dedup.map(file => ({ file, ...classifyPcbFile(file), done: false }));
+    items.sort((a, b) => (a.order - b.order) || a.file.name.localeCompare(b.file.name, undefined, { numeric: true }));
+
+    // Auto-enable 2-Layer mode if alignment pins or bottom copper are detected
+    if (items.some(it => it.kind === 'pins' || it.kind === 'bottom')) {
+      state.pcbMode = '2layer';
+      saveCfg();
+      renderPcbGuide();
+    }
+
+    state.batchQueue = items;
+    toast(t('batchLoaded', { n: items.length }), 'ok', 4000);
+    loadBatchStep(0);
   }
 
   function handleFile(file) {
@@ -689,6 +792,7 @@
       updatePenLabel();
       updateCalCalc();
       renderPcbGuide();
+      renderBatchQueue();
     });
 
     // PCB 1-Layer / 2-Layer Mode & Guide
@@ -1119,14 +1223,25 @@
       });
     });
 
-    // Dropzone & file input
+    // Dropzone & file input (supports single file OR multi-file Auto-Sequence)
     const dz = $('dropZone');
-    $('fileInput').addEventListener('change', (e) => { handleFile(e.target.files[0]); e.target.value = ''; });
+    $('fileInput').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
     dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('drag'); });
     dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
     dz.addEventListener('drop', (e) => {
       e.preventDefault(); dz.classList.remove('drag');
-      if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+      if (e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
+    });
+    $('btnBatchNext').addEventListener('click', () => {
+      if (state.batchIdx + 1 < state.batchQueue.length) {
+        if (state.batchIdx >= 0) state.batchQueue[state.batchIdx].done = true;
+        loadBatchStep(state.batchIdx + 1);
+      }
+    });
+    $('btnBatchClear').addEventListener('click', () => {
+      state.batchQueue = [];
+      state.batchIdx = -1;
+      renderBatchQueue();
     });
 
     // Live parameter changes

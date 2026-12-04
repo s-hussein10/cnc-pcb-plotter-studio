@@ -20,7 +20,7 @@ A standalone, zero-dependency web application for converting images, SVG files, 
   - **Steps/mm Wizard:** Reads/writes GRBL EEPROM settings (`$$`, `$100–$122`, `$3` direction invert) and calculates exact `steps/mm` from measured travel.
 - **Built-In Vectorizer & CAM Engine:**
   - **1-Layer & 2-Layer (Double-Sided) PCB Modes:** Built-in interactive step-by-step workflow guide, separate Top/Bottom layer slots with automatic Mirror-X/Y flipping, and automatic **Alignment Holes Peck-Drilling G-Code Generator** with live pin coordinates shown on the 2D preview.
-  - **4-Stage PCB Pipeline & Presets:** One-click presets and separate file slots for **Copper Isolation**, **UV Solder Mask Clearing**, **PCB Drilling**, and **Multi-Pass Board Cutout** (with progressive Z-stepping).
+  - **4-Stage PCB Pipeline, Presets & Multi-File Auto-Sequence:** Drop all PCB files at once (`.nc`, `.gcode`, `.drl`) and the app automatically classifies & sorts them into the exact production sequence (`Alignment Holes → Top Copper → Bottom Copper → Solder Mask → Drilling → Cutout`), auto-advancing safely between stages with per-step operator reminders.
   - **Excellon Drill Parser (`.drl` / `.xln`) & `M6` Tool-Change Assistant:** Imports KiCad/EasyEDA drill files directly into nearest-neighbor peck-drilling G-code and automatically pauses on `M6` tool changes with an interactive dialog to swap bits and re-run **Auto Z-Probe**.
   - Imports `.svg`, `.png`, `.jpg`, `.webp`, `.drl` / `.xln`, and pre-generated `.gcode` / `.nc` files (e.g., from FlatCAM).
   - Trace modes: **SVG Vector Paths**, **Shape Contours (Marching Squares)**, **Centerline (Zhang-Suen Thinning)**, and **Dark Hatching Fill**.

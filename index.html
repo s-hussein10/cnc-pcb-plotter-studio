@@ -347,12 +347,25 @@
       <label class="dropzone" id="dropZone">
         <div class="dz-icon">⤒</div>
         <div class="dz-text">
-          <b data-i18n="dropMain">Drop a drawing file here or click to browse</b>
-          <small data-i18n="dropSub">Supports .svg, .gcode / .nc, Excellon drills (.drl / .xln), and images (.png / .jpg / .webp)</small>
+          <b data-i18n="dropMain">Drop drawing file(s) here or click to browse</b>
+          <small data-i18n="dropSub">Drop 1 file OR drop all PCB stages at once for Auto-Sequence (.nc, .gcode, .drl, .svg, images)</small>
         </div>
         <span class="btn xs" data-i18n="browse">Browse File</span>
-        <input type="file" id="fileInput" accept=".svg,.gcode,.nc,.ngc,.tap,.gc,.cnc,.drl,.xln,.txt,image/*" hidden>
+        <input type="file" id="fileInput" multiple accept=".svg,.gcode,.nc,.ngc,.tap,.gc,.cnc,.drl,.xln,.txt,image/*" hidden>
       </label>
+
+      <!-- Multi-File Auto-Sorted Production Queue -->
+      <div class="batch-box hidden" id="batchBox">
+        <div class="batch-head">
+          <b id="batchTitle">Auto-Sorted PCB Sequence</b>
+          <div class="row-inline">
+            <button class="btn xs primary" id="btnBatchNext" data-i18n="batchNext">Next Step →</button>
+            <button class="btn xs ghost" id="btnBatchClear" data-i18n="batchClear">Clear Queue</button>
+          </div>
+        </div>
+        <div class="batch-list" id="batchList"></div>
+        <div class="batch-hint" id="batchHint"></div>
+      </div>
 
       <div class="trace-row" id="traceRow">
         <div class="thumb" id="thumb"><span>—</span></div>
